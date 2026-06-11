@@ -221,7 +221,9 @@ const SingboxSetupPage = (() => {
                       : latestVersion ? `
                         <div style="margin-top:4px;">
                             В нашем релизе: <strong>${escapeHtml(latestVersion)}</strong>
-                            ${hasUpdate ? '<span style="color:#fb8;">— доступно обновление</span>' : ''}
+                            ${hasUpdate
+                                ? '<span style="color:#fb8;">— доступно обновление</span>'
+                                : (installed ? '<span style="color:#39c45e;">— актуально</span>' : '')}
                         </div>` : ''}
                     ${installed ? `
                         <div style="margin-top:4px;">
