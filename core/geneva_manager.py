@@ -1126,9 +1126,12 @@ class ExternalAnswerer:
     POLL = 0.05
 
     def __init__(self, proc, events_path: str, probe, workers: int = 1,
-                 with_strategy: bool = False):
+                 with_strategy: bool = False, poll=None):
         self._proc = proc
         self._probe = probe
+        # опрос потомка — через _poll_proc: параллельный реап из
+        # _job_pid/слота ловит ECHILD и кэширует фантомный код 0
+        self._poll = (lambda: poll(proc)) if poll else proc.poll
         # ``probe(lports, strategy)``: итоговая проверка пишет вердикт
         # каждой стратегии
         self._with_strategy = with_strategy
@@ -1166,7 +1169,7 @@ class ExternalAnswerer:
                                        str(ev.get("strategy") or "")),
                                  daemon=True,
                                  name="geneva-external-probe").start()
-            if self._proc.poll() is not None:
+            if self._poll() is not None:
                 break
             self._stop.wait(self.POLL)
         self._close()
@@ -1193,7 +1196,7 @@ class ExternalAnswerer:
         идущих нет."""
         with self._wlock:
             probing = min(self.inflight, self.workers) \
-                if self._proc.poll() is None else 0
+                if self._poll() is None else 0
             return {"probing": probing, "workers": self.workers,
                     "checked": self.answered}
 
@@ -1331,6 +1334,19 @@ def _pid_cmdline(pid: int) -> str:
             return f.read().replace(b"\0", b" ").decode("utf-8", "replace")
     except OSError:
         return ""
+
+
+# Реап потомка: параллельные waitpid по одному pid ловят ECHILD и на
+# миг читают код 0 — опрос процесса задания и слотов «Авто» сводим
+# сюда. Движок host-run и его монитор живут в одном потоке и в
+# защите не нуждаются.
+_REAP_LOCK = threading.Lock()
+
+
+def _poll_proc(proc):
+    """Опрос/реап потомка под _REAP_LOCK (см. комментарий у замка)."""
+    with _REAP_LOCK:
+        return proc.poll()
 
 
 def pid_alive(pid, subcommand: str = "") -> bool:
@@ -2008,6 +2024,15 @@ class GenevaManager:
     # ─────── подбор и проверка (evolve / eval) ───────
 
     def _job_pid(self):
+        # Пока жив наш собственный Popen, он точнее /proc: poll()
+        # реапает потомка и возвращает ядерно-точный ответ, а чтение
+        # /proc под нагрузкой может мигнуть (пустой cmdline зомби
+        # pid_alive считает «живым») — задание навеки залипало бы
+        # в «running». pid-файл и pid_alive остаются для процесса,
+        # начатого до перезапуска GUI.
+        proc = self._job_proc
+        if proc is not None:
+            return proc.pid if _poll_proc(proc) is None else None
         pid = _read_pid(paths()["job_pid"])
         if pid and (pid_alive(pid, "evolve") or pid_alive(pid, "eval")):
             return pid
@@ -2229,7 +2254,8 @@ class GenevaManager:
         if answer is not None:
             self._job_answerer = ExternalAnswerer(
                 proc, p["job_events"], answer,
-                workers=params.get("workers", 1)).start()
+                workers=params.get("workers", 1),
+                poll=_poll_proc).start()
         _write_pid(p["job_pid"], proc.pid)
         state["pid"] = proc.pid
         self._job_state = state
@@ -3668,7 +3694,7 @@ class AutoJobSlot:
         return auto_slot_paths(self.slot)
 
     def running(self) -> bool:
-        return self.proc is not None and self.proc.poll() is None
+        return self.proc is not None and _poll_proc(self.proc) is None
 
     def launch(self, args: list, state: dict, answer=None,
                workers: int = 1, with_strategy: bool = False) -> dict:
@@ -3687,7 +3713,7 @@ class AutoJobSlot:
             self.answerer.stop()
         self.answerer = ExternalAnswerer(
             proc, p["job_events"], answer, workers=workers,
-            with_strategy=with_strategy).start() \
+            with_strategy=with_strategy, poll=_poll_proc).start() \
             if answer is not None else None
         _write_pid(p["job_pid"], proc.pid)
         state["pid"] = proc.pid
@@ -3709,7 +3735,7 @@ class AutoJobSlot:
         st = self.state
         if not st or st.get("status") != "running":
             return
-        rc = self.proc.poll() if self.proc else None
+        rc = _poll_proc(self.proc) if self.proc else None
         code = st.get("exit_code")
         if code is None:
             code = rc

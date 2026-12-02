@@ -415,6 +415,29 @@ class TestManagerAutoJobs(_StubCase):
         self.mgr.recover_on_boot()
         self.assertEqual(self.mgr.auto_job_status()["status"], "interrupted")
 
+    def test_own_dead_popen_beats_phantom_pid_alive(self):
+        """pid_alive под нагрузкой может «мигнуть»: зомби с нечитаемым
+        /proc/stat и пустым cmdline он считает живым — и задание
+        навеки залипало в «running». Свой мёртвый Popen должен
+        перекрывать pid-файл и pid_alive."""
+        with mock.patch.dict(os.environ, {"GENEVA_STUB_GEN_DELAY": "0.4"}):
+            ckpt = os.path.join(gm.paths()["auto"], "s.ckpt")
+            r = self.mgr.start_auto_job(
+                "evolve", self.params(checkpoint=ckpt, generations=50))
+            self.assertTrue(r["ok"], r)
+            # 50 поколений по 0.4 с: к моменту kill процесс жив
+            self.assertTrue(wait_for(
+                lambda: self.mgr.auto_job_status()["generation"] >= 1))
+        os.kill(self.mgr._job_pid(), 9)
+        # смерть ждём защищённым путём, а не голым poll()
+        self.assertTrue(wait_for(lambda: self.mgr._job_pid() is None))
+        with mock.patch.object(gm, "pid_alive", return_value=True):
+            # фантомно «живой» pid не держит статус в running
+            self.assertIsNone(self.mgr._job_pid())
+            st = self.mgr.auto_job_status()
+        self.assertFalse(st["running"])
+        self.assertEqual(st["status"], "interrupted")
+
 
 class FakeGeneva:
     """Задания завершаются сразу с заданными итогами."""
