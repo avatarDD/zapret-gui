@@ -60,14 +60,14 @@
       "id": "sing-box",
       "repo": "SagerNet/sing-box",
       "kind": "release",
-      "pinned": "v1.14.4",
-      "verified_at": "2026-10-30",
+      "pinned": "v1.14.7",
+      "verified_at": "2026-12-02",
       "skill": ".claude/skills/singbox/SKILL.md",
       "mentions": [
         ".claude/skills/singbox/SKILL.md"
       ],
       "vendored": {},
-      "note": "sing-box ломает совместимость по минорам, поэтому §9 скила — таблица «что удалено в какой версии» — сверена с docs/deprecated.md и docs/migration.md апстрима. Актуальная линия — 1.14 (стабильная с 2026-08-31, ставит её наш установщик); всё, что помечено deprecated в 1.14, апстрим обещает удалить только в 1.16. Наш генератор чужих полей не выдаёт, но пользовательские конфиги — выдают, отсюда pre-flight `sing-box check`. 1.14.3 схему не тронул (option/ и include/ без новых полей, deprecated.md/migration.md только сокращены), но поменял умолчание TUN `dns_mode`: без `auto_route` теперь `disabled`, а не `hijack` (sing-tun 0e9e4a5). Наш TUN без auto_route перехватывает DNS явным правилом hijack-dns, код не затронут. 1.14.4 схему почти не тронул, но удалил rule action `direct` (был нерабочим) и стал отвергать повтор тега в outbounds групп selector/urltest — генератор групп теперь убирает повторы (singbox_config._unique_tags). Пример FakeIP inet6_range сменён на 2001:2::/48; мы остаёмся на fc00::/18 (скил §9.1)."
+      "note": "sing-box ломает совместимость по минорам, поэтому §9 скила — таблица «что удалено в какой версии» — сверена с docs/deprecated.md и docs/migration.md апстрима. Актуальная линия — 1.14 (стабильная с 2026-08-31, ставит её наш установщик); всё, что помечено deprecated в 1.14, апстрим обещает удалить только в 1.16. Наш генератор чужих полей не выдаёт, но пользовательские конфиги — выдают, отсюда pre-flight `sing-box check`. 1.14.3 схему не тронул (option/ и include/ без новых полей, deprecated.md/migration.md только сокращены), но поменял умолчание TUN `dns_mode`: без `auto_route` теперь `disabled`, а не `hijack` (sing-tun 0e9e4a5). Наш TUN без auto_route перехватывает DNS явным правилом hijack-dns, код не затронут. 1.14.4 схему почти не тронул, но удалил rule action `direct` (был нерабочим) и стал отвергать повтор тега в outbounds групп selector/urltest — генератор групп теперь убирает повторы (singbox_config._unique_tags). Пример FakeIP inet6_range сменён на 2001:2::/48; мы остаёмся на fc00::/18 (скил §9.1). 1.14.5–1.14.7 (сверено 2026-12-02, compare v1.14.4…v1.14.7: 186 коммитов, 223 файла) — только рантайм-фиксы (DNS/TUN/AnyConnect/F5/Cloudflare Tunnel/naiveproxy) и доковые чистки: deprecated.md/migration.md — правка якорей ссылок, network_type-секции удалены только из дока; единственное изменение схемы — FallbackDelayCompat в option/rule_action.go (route-options fallback_delay принимает и число-мс, и строку-duration; наши генераторы это поле не пишут); переименование Linux desktop-пакета sing-box→sfl — не наш случай (мы ставим CLI-пакет)."
     },
     {
       "id": "mihomo",
@@ -177,11 +177,11 @@
     },
     {
       "id": "warp-generation",
-      "repo": "warp-generation/warp-generation.github.io",
+      "repo": "warp-generation-config/warp-generation-config.github.io",
       "kind": "branch",
       "branch": "main",
-      "pinned": "2026-10-15",
-      "verified_at": "2026-10-15",
+      "pinned": "2026-12-02",
+      "verified_at": "2026-12-02",
       "skill": ".claude/skills/vpngen/SKILL.md",
       "mentions": [
         ".claude/skills/vpngen/SKILL.md"
@@ -192,20 +192,20 @@
         "quic.js"
       ],
       "vendored": {},
-      "note": "Генератор core/vpngen повторяет логику warp-generation (регистрация WARP, маски I1, сервисы-генераторы warp-api.cfd) и proton-generation (сессия/серверы/сертификат через api-proton.workers.dev). Своего кода оттуда мы не вендорим: сверяем API-вызовы и форматы. Пин — дата сверки клиентского кода (коммит 5c4f201 warp-generation, faf19d4 proton-generation). При дрейфе смотреть worker.js (тела запросов к Cloudflare) и script.js (адреса сервисов и порты)."
+      "note": "Генератор core/vpngen повторяет логику warp-generation (регистрация WARP, маски I1, сервисы-генераторы warp-api.cfd) и proton-generation (сессия/серверы/сертификат через api-proton.workers.dev). Своего кода оттуда мы не вендорим: сверяем API-вызовы и форматы. Пин — дата сверки клиентского кода (свежая сверка — коммит той же org; прежняя, 2026-10-15: 5c4f201 warp-generation, faf19d4 proton-generation). Организация warp-generation пересоздана 2026-11-27: старый repo warp-generation/warp-generation.github.io опустошён до meta-refresh, код переехал в warp-generation-config/warp-generation-config.github.io БЕЗ изменения API (те же worker.js 7268 B / script.js 116159 B / quic.js 15035 B, git-trees сверен). Расхождения с их кодом: их reg-тело короче (type:\"ios\" против нашего, как у usque, с model/serial_number/key_type/tunnel_type); их API-версия v0i1909051800 против нашей рабочей v0a4471; их список WG-зеркал пополнился warp-vercel-murex (мы добавили его в SERVICE_WG). При дрейфе смотреть worker.js (тела запросов к Cloudflare) и script.js (адреса сервисов и порты)."
     },
     {
       "id": "geneva_c",
       "repo": "avatarDD/geneva_c",
       "kind": "release",
-      "pinned": "v2.0.2",
-      "verified_at": "2026-11-24",
+      "pinned": "v2.0.4",
+      "verified_at": "2026-12-02",
       "skill": ".claude/skills/geneva/SKILL.md",
       "mentions": [
         ".claude/skills/geneva/SKILL.md"
       ],
       "vendored": {},
-      "note": "Второй движок обхода. С policy discussion #102 (ноябрь 2026) ставится ПОСЛЕДНИЙ релиз апстрима, а не только пин: BINARIES[geneva] имеет release_tag=\"\" + allow_unpinned, целостность новее пина — по SHA256SUMS самого релиза (ext_binary_installer._verify_downloaded_file); пин здесь — «проверенный пол» (sha256 всех 5 linux-архитектур в манифесте) и его важно двигать при каждой сверке. Вместе с пином едет proto в geneva_manager.PROTO: смена proto в апстриме ломает разбор событий и сокета, менеджер такой бинарник не запустит — при сверке проверять geneva version --json. Набор флагов run/evolve/eval сверен с исходниками v2.0.1 (proto 1, в 1.1, 1.2, 2.0 и 2.0.1 только добавления; 1.2 — фича external_workers; 2.0 — расширения --ext, фича ext_xact: x-стратегии и блобы --ext-blob, которыми zapret-gui отдаёт фейки zapret2 под именами z2_*, core/geneva_ext.py; 2.0.1 — фича ext_xgen: evolve --ext сам делает x-действия и мутирует их параметры, поэтому evolve идёт с --ext и фейками, geneva_ext.evolve_argv) (src/cmd_run.c, src/cmd_eval.c, src/cmd_evolve.c). v2.0.2 (2026-11-24): только добавления — фича ext_profile_runtime (X6d: ctl set_strategy profile=ИМЯ меняет стратегию одного профиля на ходу без перезапуска, ctl reload перечитывает --ext-profile файлы, ok:false при изменении НАБОРА профилей) и команда library (отобранные стратегии против блокировок в России, источник tools/library.json); живой прогон v2.0.2 x86_64: version --json → proto=1, фичи ext_profile_runtime/ext_xgen/ext_auto."
+      "note": "Второй движок обхода. С policy discussion #102 (ноябрь 2026) ставится ПОСЛЕДНИЙ релиз апстрима, а не только пин: BINARIES[geneva] имеет release_tag=\"\" + allow_unpinned, целостность новее пина — по SHA256SUMS самого релиза (ext_binary_installer._verify_downloaded_file); пин здесь — «проверенный пол» (sha256 всех 5 linux-архитектур в манифесте) и его важно двигать при каждой сверке. Вместе с пином едет proto в geneva_manager.PROTO: смена proto в апстриме ломает разбор событий и сокета, менеджер такой бинарник не запустит — при сверке проверять geneva version --json. Набор флагов run/evolve/eval сверен с исходниками v2.0.1 (proto 1, в 1.1, 1.2, 2.0 и 2.0.1 только добавления; 1.2 — фича external_workers; 2.0 — расширения --ext, фича ext_xact: x-стратегии и блобы --ext-blob, которыми zapret-gui отдаёт фейки zapret2 под именами z2_*, core/geneva_ext.py; 2.0.1 — фича ext_xgen: evolve --ext сам делает x-действия и мутирует их параметры, поэтому evolve идёт с --ext и фейками, geneva_ext.evolve_argv) (src/cmd_run.c, src/cmd_eval.c, src/cmd_evolve.c). v2.0.2 (2026-11-24): только добавления — фича ext_profile_runtime (X6d: ctl set_strategy profile=ИМЯ меняет стратегию одного профиля на ходу без перезапуска, ctl reload перечитывает --ext-profile файлы, ok:false при изменении НАБОРА профилей) и команда library (отобранные стратегии против блокировок в России, источник tools/library.json). v2.0.3 (2026-11-26): фиксы ctl reload с --new-сегментами профилей (наш argv всегда без --new, core/geneva_manager.py build_host_run_args/build_auto_engine_args), парсинг DPI-redirect host:порт, --hostlist-auto требует conntrack, badsum UDP-ноль. v2.0.4 (2026-12-01): ipcache-имя проверяется списками и заводит автосписок, смена Host/SNI переискивает профиль, ICMP-ошибка с вердиктом имени (мы юзаем --ext-ipcache-hostname — всё в пользу); живой прогон v2.0.4 x86_64: version --json → proto=1, 31 фича, ext_xact/ext_xgen/ext_profile/ext_profile_runtime/external_workers на месте."
     }
   ]
 }
