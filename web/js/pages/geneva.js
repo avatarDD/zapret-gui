@@ -1486,7 +1486,7 @@ const GenevaPage = (() => {
         const pause = document.getElementById('gv-pause');
         const z2row = document.getElementById('gv-zapret2-row');
         const z2 = document.getElementById('gv-zapret2');
-        return {
+        const out = {
             host: (val('gv-host', '') || '').trim(),
             probe: val('gv-probe', 'tls'),
             population, generations,
@@ -1498,6 +1498,13 @@ const GenevaPage = (() => {
                         z2 && z2.checked),
             final_check: !!(document.getElementById('gv-final-check') || {}).checked,
         };
+        // detect ещё не приходил: не шлём поле вовсе — сервер возьмёт
+        // умолчание или сохранённый выбор, не записывая случайное «выкл»
+        // (issue #501, окно до первого ответа статуса)
+        if (!z2row || (z2row.classList.contains('hidden') && !((_last || {}).detect))) {
+            delete out.zapret2;
+        }
+        return out;
     }
 
     async function _startSearch(resume) {

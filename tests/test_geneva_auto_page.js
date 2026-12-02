@@ -645,3 +645,23 @@ test('методы zapret2 скрыты (geneva_c 1.x): подбор шлёт я
     assert.strictEqual((await mk({})).zapret2, false,
         'строка скрыта (geneva_c 1.x) — явное false вместо умолчания');
 });
+
+test('detect ещё не приходил: подбор не шлёт zapret2 вовсе', async () => {
+    // окно до первого ответа статуса: сервер возьмёт умолчание или
+    // сохранённый выбор — случайное «выкл» не записывается (issue #501)
+    const env = makeSandbox({
+        auto: AUTO_ON,
+        status: { ok: true, engine: {}, search: {} },
+    });
+    const container = makeElement('root');
+    await env.page.render(container, { sections: ['search'] });
+    env.sandbox.document.getElementById('gv-zapret2').checked = true;
+    env.sandbox.document.getElementById('gv-host').value = 'blocked.example';
+    env.sandbox.document.getElementById('gv-btn-search')
+        .handlers.click[0]();
+    await new Promise(r => setImmediate(r));
+    const call = env.calls.post.filter(c => c[0] === '/api/geneva/search/start').pop();
+    assert.ok(call, 'подбор запущен');
+    assert.ok(!('zapret2' in call[1]),
+        'поле не отправлено — сервер сам решит по умолчанию и базе');
+});
