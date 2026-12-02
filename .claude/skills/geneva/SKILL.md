@@ -39,15 +39,22 @@ geneva_c**, и в каждый момент работает ровно один
 1. **Сам бинарник** нужной версии: `geneva version --json` (поле `proto`
    должно быть `1`), `geneva <команда> --help`.
 2. **[avatarDD/geneva_c](https://github.com/avatarDD/geneva_c)**, релиз
-   **v2.0.2**: `docs/STRATEGY.md` (язык), `docs/PROTOCOL.md` (события и
+   **v2.0.4**: `docs/STRATEGY.md` (язык), `docs/PROTOCOL.md` (события и
    сокет), `docs/EVAL.md` (пробы и fitness), `docs/INTEGRATION.md`
    (встраивание), `.claude/skills/geneva/SKILL.md` (карта репозитория).
-   Изменения против v2.0.1 — только добавления: фича `ext_profile_runtime`
-   (X6d «профили на ходу»: `ctl set_strategy profile=ИМЯ` меняет стратегию
-   одного профиля без перезапуска, `ctl reload` перечитывает
+   Против v2.0.1 — только добавления и фиксы, семантика прежняя:
+   v2.0.1 — фича `ext_xgen`; v2.0.2 — фича `ext_profile_runtime`
+   (X6d «профили на ходу»: `ctl set_strategy profile=ИМЯ` меняет
+   стратегию одного профиля без перезапуска, `ctl reload` перечитывает
    `--ext-profile` файлы, `ok:false` при изменении НАБОРА профилей —
    firewall следует портам) и команда `library` (отобранные лучшие
-   стратегии против блокировок в России, источник `tools/library.json`).
+   стратегии против блокировок в России, источник
+   `tools/library.json`); v2.0.3 — фиксы `ctl reload` с `--new`-
+   сегментами (наш argv всегда без `--new`), парсинг DPI-redirect
+   `host:порт`, `--hostlist-auto` требует conntrack, badsum UDP-ноль;
+   v2.0.4 — ipcache-имя проверяется списками и заводит автосписок,
+   смена Host/SNI переискивает профиль, ICMP-ошибка с вердиктом
+   имени (мы юзаем `--ext-ipcache-hostname`).
 3. **Наш код**:
    - `core/geneva_manager.py`: процессы, события, подбор, телеметрия;
    - `core/bypass_engine.py`: выбор движка и снимки;
@@ -441,7 +448,7 @@ MCP (`core/mcp/tools/geneva.py`):
   Явный тег валидируется `^[A-Za-z0-9._-]{1,64}$` и ослабляет sha256
   ровно как `allow_unpinned` (доверие `SHA256SUMS` релиза, при их
   отсутствии — громкий warning); пин вниз/откат ставится той же кнопкой;
-- `pinned_tag` v2.0.2 (из `GENEVA_VERSION`) — «проверенный пол»: под эту
+- `pinned_tag` v2.0.4 (из `GENEVA_VERSION`) — «проверенный пол»: под эту
   версию в `sha256_map` лежат хэши всех пяти linux-архитектур (aarch64,
   armv7, mips, mipsel, x86_64), сверенные с `SHA256SUMS` релиза и
   digest'ами GitHub API. При сверке пол двигается вместе с

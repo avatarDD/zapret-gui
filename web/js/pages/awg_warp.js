@@ -125,7 +125,7 @@ const AwgWarpPage = (() => {
                 Сгенерировать конфиг можно прямо здесь —
                 <a href="#vpngen">Генератор конфигов</a> (WARP и Proton VPN),
                 или на сторонних сервисах:
-                <a href="https://warp-generation.github.io" target="_blank" rel="noopener">warp-generation.github.io</a>,
+                <a href="https://warp-generation-config.github.io" target="_blank" rel="noopener">warp-generation-config.github.io</a>,
                 <a href="https://proton-generation.github.io" target="_blank" rel="noopener">proton-generation.github.io</a>.
             </p>
 
