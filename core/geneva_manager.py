@@ -2418,7 +2418,7 @@ class GenevaManager:
                 if pid:
                     self._pump_job()
                 elif st.get("status") == "running":
-                    rc = self._job_proc.poll() if self._job_proc else None
+                    rc = _poll_proc(self._job_proc) if self._job_proc else None
                     self._finish_job(rc)
             if self._job_state.get("owner") == "auto":
                 st = self._job_state
@@ -3493,7 +3493,7 @@ class GenevaManager:
                     if job_pid:
                         self._pump_job()
                     elif self._job_state.get("status") == "running":
-                        rc = self._job_proc.poll() if self._job_proc else None
+                        rc = _poll_proc(self._job_proc) if self._job_proc else None
                         self._finish_job(rc)
                     run_pid = self._run_pid()
                     if run_pid:
