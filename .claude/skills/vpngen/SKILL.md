@@ -49,9 +49,10 @@ description: >-
   новичка: программа → установка → сервер → что пускать через VPN →
   запуск (конфиг + старт + автозапуск + маршрут единого слоя).
 
-Сверено с клиентским кодом warp-generation.github.io и
-proton-generation.github.io на **2026-10-15** (`docs/upstream.json`,
-запись `warp-generation`) и с usque v4.2.1.
+Сверено с клиентским кодом warp-generation-config.github.io
+(организация warp-generation пересоздана 2026-11-27, код переехал без
+изменения API) и proton-generation.github.io на **2026-12-02**
+(`docs/upstream.json`, запись `warp-generation`) и с usque v4.2.1.
 
 Перед правкой связанных частей читать и соседние скилы: `awg` (что умеет
 ванильный WireGuard-пир), `masque-usque` (формат config.json, MTU 1280),

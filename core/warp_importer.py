@@ -1,7 +1,7 @@
 # core/warp_importer.py
 """
 Импорт готовых AmneziaWG-WARP конфигов, сгенерированных сторонними
-сервисами (например, https://warp-generation.github.io
+сервисами (например, https://warp-generation-config.github.io
 или https://proton-generation.github.io).
 
 Принципы:

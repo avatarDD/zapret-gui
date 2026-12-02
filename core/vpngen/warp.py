@@ -41,11 +41,13 @@ HEADERS = {
 }
 
 # Сервисы-генераторы (ответ: privKey, peer_pub, client_ipv4, client_ipv6).
-# Те же, к которым обращается warp-generation.github.io.
+# Те же, к которым обращается warp-generation-config.github.io (зеркало
+# warp-vercel-murex добавлено вслед за апстримом 2026-12-02).
 SERVICE_WG = (
     "https://warp-workers.warp-api.cfd",
     "https://warp-sub.warp-api.cfd",
     "https://warp-vercel-chi.warp-api.cfd",
+    "https://warp-vercel-murex.warp-api.cfd",
     "https://warp-netlify.warp-api.cfd",
 )
 SERVICE_MASQUE = (

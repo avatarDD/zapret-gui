@@ -2471,14 +2471,14 @@ GUI сам по себе — это Python/JS-код; «тяжёлые» бин�
 | Что | Откуда | Где используется |
 |-----|--------|------------------|
 | **nfqws2** (zapret2) | [bol-van/zapret2](https://github.com/bol-van/zapret2) (Releases) | Страница Zapret2 |
-| **geneva** (geneva_c) | [avatarDD/geneva_c](https://github.com/avatarDD/geneva_c) (ставится **последний** релиз, sha256 из `SHA256SUMS` релиза; сверенный пол — v2.0.2) | Движок обхода → «Установить» |
+| **geneva** (geneva_c) | [avatarDD/geneva_c](https://github.com/avatarDD/geneva_c) (ставится **последний** релиз, sha256 из `SHA256SUMS` релиза; сверенный пол — v2.0.4) | Движок обхода → «Установить» |
 | **INI-каталоги стратегий** | никуда не ходят — лежат в самой сборке GUI (`catalogs/`, пополняются из `import/` при установке и обновлении) | Стратегии / Подбор |
 | **sing-box** | сборка в наших Releases (тег `singbox-bin-*`); upstream-код — [SagerNet/sing-box](https://github.com/SagerNet/sing-box) | sing-box → установка |
 | **mihomo** (Clash.Meta) | [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) (Releases) | mihomo → установка |
 | **amneziawg-go / -tools** | сборка в наших Releases (тег `awg-bin-go-X-tools-Y`, sha256 из `manifest.json`) | AmneziaWG → Установка |
 | **Cloudflare WARP** | `api.cloudflareclient.com` | Генератор конфигов, Мастер настройки, WARP/MASQUE |
 | **Proton VPN (бесплатные серверы)** | сервис proton-generation (`www.api-proton.workers.dev`, адрес меняется в `vpngen.proton_service`); ключ создаётся на роутере | Генератор конфигов, Мастер настройки |
-| **Сервисы-генераторы WARP** (запасной источник) | `*.warp-api.cfd` (те же, что у warp-generation.github.io) | Генератор конфигов → «Откуда брать ключи: сервис» |
+| **Сервисы-генераторы WARP** (запасной источник) | `*.warp-api.cfd` (те же, что у warp-generation-config.github.io) | Генератор конфигов → «Откуда брать ключи: сервис» |
 | **usque** | сборка в наших Releases (тег `usque-bin-v*`, sha256 из `manifest.json` релиза); upstream-код — [Diniboy1123/usque](https://github.com/Diniboy1123/usque). Запасной источник — [side-effect-tm/usque-keenetic](https://github.com/side-effect-tm/usque-keenetic) | WARP/MASQUE → «Установить» |
 | **Cloudflare WARP по MASQUE** | `consumer-masque.cloudflareclient.com` + узлы WARP (443/udp, при `Restricted` — 443/tcp) | WARP/MASQUE — регистрация сессии и сам трафик |
 | **opera-proxy** | сборка в наших Releases (тег `opera-bin-*`, sha256 из `manifest.json` релиза); upstream-код — [Alexey71/opera-proxy](https://github.com/Alexey71/opera-proxy), он же запасной источник (`v1.32.0`) | Opera Proxy → «Установить» |

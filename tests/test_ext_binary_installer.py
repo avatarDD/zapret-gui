@@ -1116,16 +1116,16 @@ class TestGenevaFollowsLatestRelease(unittest.TestCase):
         # Апстрим новее пина: точного имени из arch_map в релизе нет —
         # имя рендерит asset_template с фактическим тегом.
         res, mock_download = self._install(
-            mock_release, "v2.0.4", "geneva-2.0.4-linux-aarch64.tar.gz")
+            mock_release, "v2.0.5", "geneva-2.0.5-linux-aarch64.tar.gz")
         self.assertTrue(res["ok"])
-        self.assertEqual(res["tag"], "v2.0.4")
+        self.assertEqual(res["tag"], "v2.0.5")
         # ставим ПОСЛЕДНИЙ релиз: пустой тег = /releases/latest
         mock_release.assert_called_once_with(
             self.GENEVA_REPO, "", transport="")
         # качали именно отрендеренное имя, а не «пиновое» из arch_map
         self.assertEqual(mock_download.call_args[0][0],
                          "https://example.invalid/"
-                         "geneva-2.0.4-linux-aarch64.tar.gz")
+                         "geneva-2.0.5-linux-aarch64.tar.gz")
         # новее пина: манифестный sha256 не применяется, файл сумм
         # релиза проверен (v_res без skipped)
         self.assertFalse(res["sha256_pinned"])
@@ -1143,12 +1143,12 @@ class TestGenevaFollowsLatestRelease(unittest.TestCase):
                 ebi.BINARIES["geneva"]["sha256_map"]["aarch64"]
             mhash.return_value = h
             res, mock_download = self._install(
-                mock_release, "v2.0.2", "geneva-2.0.2-linux-aarch64.tar.gz")
+                mock_release, "v2.0.4", "geneva-2.0.4-linux-aarch64.tar.gz")
         self.assertTrue(res["ok"])
-        self.assertEqual(res["tag"], "v2.0.2")
+        self.assertEqual(res["tag"], "v2.0.4")
         self.assertEqual(mock_download.call_args[0][0],
                          "https://example.invalid/"
-                         "geneva-2.0.2-linux-aarch64.tar.gz")
+                         "geneva-2.0.4-linux-aarch64.tar.gz")
         self.assertTrue(res["sha256_pinned"])
         self.assertTrue(res["sha256_verified"])
 
@@ -1253,9 +1253,9 @@ class TestDirectPathPrevBackup(unittest.TestCase):
         # идёт по SHA256SUMS релиза, то есть через замоканный
         # _verify_downloaded_file, — манифестный хэш не мешает.
         return {
-            "tag_name": "v2.0.4",
+            "tag_name": "v2.0.5",
             "assets": [
-                {"name": "geneva-2.0.4-linux-aarch64.tar.gz",
+                {"name": "geneva-2.0.5-linux-aarch64.tar.gz",
                  "browser_download_url": "https://example.invalid/x"},
                 {"name": "SHA256SUMS",
                  "browser_download_url": "https://example.invalid/s"},
