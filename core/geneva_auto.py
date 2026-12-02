@@ -94,6 +94,12 @@ NOT_BLOCKED_PAUSE = 1 * HOUR
 IP_BLOCKED_PAUSE = 6 * HOUR
 RETRY_PAUSE = 1 * HOUR            # «не найдено»: удваивается…
 MAX_RETRY_PAUSE = 24 * HOUR       # …до суток
+# Кулдаун повторов (issue #501): важные никогда не ждут роста — пауза
+# у них плоская; прочие при выключенной галке кулдауна — короткая
+# плоская вместо роста от часа до суток. Настройка
+# ``geneva.auto.retry_cooldown`` (менеджер копирует её в ``Book``).
+RETRY_PAUSE_FLAT = 15 * MINUTE
+RETRY_PAUSE_IMPORTANT = 30 * MINUTE
 UNKNOWN_RECHECK = 1 * MINUTE      # сервис без пробы: второй срез
 FORGET = 30 * DAY
 ADDRESS_LIFE = 7 * DAY
@@ -110,6 +116,10 @@ IN_PACKETS = 6
 POPULATION = 20
 GENERATIONS = 10
 MORE_GENERATIONS = 5
+# Важные сервисы подбираются глубже с первой попытки (issue #501):
+# важному сайту нужен полный перебор вариантов, а не быстрый ответ.
+GENERATIONS_IMPORTANT = 25
+MORE_GENERATIONS_IMPORTANT = 10
 # Групп одновременно. По умолчанию 4 (память и CPU роутера). Прежний
 # потолок 8 был рекомендацией по ресурсам; настоящая граница —
 # очередь-пространство движка: группы старой схемы занимают очереди
@@ -466,6 +476,24 @@ DETECTOR_WHY = {
 DNS_POISON_EVERY = HOUR
 
 
+def pause_text(seconds: float) -> str:
+    """Пауза человеческим языком: ``30 мин``, ``2 ч``. Часы не
+    округляются до нуля, минуты кратны пятёркам."""
+    if seconds >= HOUR:
+        return "%d ч" % max(1, round(seconds / HOUR))
+    return "%d мин" % max(1, round(seconds / MINUTE))
+
+
+def evolve_depth(s: Service) -> tuple:
+    """Сколько поколений генетике: важные сервисы подбираются глубже
+    с первой попытки (25 и +10 против 10 и +5 у остальных), чтобы все
+    варианты стратегий успевали испробоваться (issue #501: важному
+    сайту нужен полный перебор, а не быстрый ответ)."""
+    if s.priority == gal.IMPORTANT:
+        return GENERATIONS_IMPORTANT, MORE_GENERATIONS_IMPORTANT
+    return GENERATIONS, MORE_GENERATIONS
+
+
 def threshold(s: Service) -> int:
     if s.kind == LOCAL_PORT:
         return PEER_FAILS_TO_SUSPECT
@@ -549,6 +577,10 @@ class Book:
         # Сайты, которые ведёт процесс «по имени» (geneva_c 2.0): его
         # стратегия доходит до них на любом адресе.
         self.by_name = set()
+        # Кулдаун повторов «не найдено» (geneva.auto.retry_cooldown):
+        # менеджер синхронизирует при старте и смене настройки, здесь
+        # умолчание — включён (рост паузы от часа до суток).
+        self.cooldown = True
         for item in saved or []:
             s = item if isinstance(item, Service) else \
                 Service.from_dict(item)
@@ -1042,11 +1074,20 @@ class Book:
         if s is None:
             return
         s.attempts += 1
-        pause = min(MAX_RETRY_PAUSE,
-                    RETRY_PAUSE * (1 << min(s.attempts - 1, 10)))
+        # Важные не ждут растущего кулдауна: плоская пауза, чтобы
+        # все варианты стратегий испробовались (issue #501). Прочие
+        # при выключенном кулдауне — короткая плоская, иначе рост от
+        # часа с удвоением до суток, как раньше.
+        if s.priority == gal.IMPORTANT:
+            pause = RETRY_PAUSE_IMPORTANT
+        elif not self.cooldown:
+            pause = RETRY_PAUSE_FLAT
+        else:
+            pause = min(MAX_RETRY_PAUSE,
+                        RETRY_PAUSE * (1 << min(s.attempts - 1, 10)))
         s.next_check = now + pause
         _move(s, NOT_FOUND, now, "обход не найден, следующая попытка "
-              "через %d ч" % round(pause / HOUR))
+              "через %s" % pause_text(pause))
 
     def wake_not_found(self, strategy: str, now: float) -> int:
         """Нашлась новая рабочая стратегия — сервисы «не найдено» того же

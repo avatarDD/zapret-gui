@@ -157,8 +157,10 @@ SEARCH_DEFAULTS = {
     "runs": 1,
     "timeout": 5,
     "pause_bypass": True,
-    # методы zapret2 (x-действия geneva_c 2.0) в начальной популяции
-    "zapret2": False,
+    # методы zapret2 (x-действия geneva_c 2.0) в начальной популяции:
+    # по умолчанию включены — с ними подбор глубже (issue #501: стратегии
+    # без них подбираются хуже или не подбираются вовсе)
+    "zapret2": True,
 }
 
 _HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
@@ -377,7 +379,9 @@ def validate_search(data: dict, base: dict = None) -> dict:
     out["pause_bypass"] = _as_bool(out["pause_bypass"], "pause_bypass")
     if "zapret2" in data:
         out["zapret2"] = data["zapret2"]
-    out["zapret2"] = _as_bool(out.get("zapret2", False), "zapret2")
+    # умолчание True: методы zapret2 делают подбор глубже (см.
+    # SEARCH_DEFAULTS), серверное False — только осознанный выбор
+    out["zapret2"] = _as_bool(out.get("zapret2", True), "zapret2")
     return out
 
 

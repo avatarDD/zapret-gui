@@ -165,6 +165,9 @@ const GenevaPage = (() => {
                             <label class="gv-check gv-auto-wide"><input type="checkbox" id="gv-list-final" checked>
                                 <span>${esc(_tr('geneva.auto.lists.final'))}</span></label>
                             <div class="form-hint gv-auto-wide">${esc(_tr('geneva.auto.lists.final_hint'))}</div>
+                            <label class="gv-check gv-auto-wide"><input type="checkbox" id="gv-auto-cooldown" checked>
+                                <span>${esc(_tr('geneva.auto.cooldown'))}</span></label>
+                            <div class="form-hint gv-auto-wide">${esc(_tr('geneva.auto.cooldown_hint'))}</div>
                             <button class="btn btn-ghost btn-sm" data-action="auto-settings">${esc(_tr('common.save'))}</button>
                             <div class="form-hint">${esc(_tr('geneva.auto.settings_hint'))}</div>
                         </div>
@@ -192,6 +195,9 @@ const GenevaPage = (() => {
                                 <span id="gv-nat-state" class="text-muted"></span>
                             </label>
                             <div class="form-hint">${esc(_tr('geneva.nat.hint'))}</div>
+                            <div class="scan-note scan-note-warn" id="gv-nat-warn" hidden>
+                                ${esc(_tr('geneva.nat.warn'))}
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -300,10 +306,15 @@ const GenevaPage = (() => {
                         </label>
                         <div class="form-hint">${esc(_tr('geneva.final.hint'))}</div>
                         <label class="gv-check hidden" id="gv-zapret2-row">
-                            <input type="checkbox" id="gv-zapret2">
+                            <input type="checkbox" id="gv-zapret2" checked>
                             добавить методы zapret2 в начальную популяцию (geneva_c 2.0:
                             разрезы, фейки и подмены TLS как x-действия)
                         </label>
+                        <div class="scan-note scan-note-warn" id="gv-zapret2-warn" hidden>
+                            Методы zapret2 выключены: начальная популяция беднее, и стратегии
+                            будут подбираться хуже или не подбираться вовсе. Для глубокого
+                            подбора галку лучше вернуть.
+                        </div>
                         <div class="gv-actions">
                             <button class="btn btn-primary" id="gv-btn-search">Начать подбор</button>
                             <button class="btn btn-primary hidden" id="gv-btn-resume">Продолжить</button>
@@ -444,6 +455,13 @@ const GenevaPage = (() => {
         onChange('gv-size', _toggleCustomSize);
         onChange('gv-lib-country', _renderLibrary);
         onChange('gv-lib-test', _renderLibrary);
+        onChange('gv-zapret2', e => {
+            // реальное состояние движка, а не «точно ext»: строку мог
+            // раскрыть только живой detect
+            _renderZapret2Row(((_last || {}).detect || {}).ext);
+            if (!e.target.checked)
+                Toast.warning(_tr('geneva.search.zapret2_off'));
+        });
         container.addEventListener('click', _delegatedClick);
         // меню «⋯» строки сервиса переживает перерисовку опросом
         container.addEventListener('toggle', e => {
@@ -515,8 +533,7 @@ const GenevaPage = (() => {
             _renderAutoSettings(auto);
             _renderEngines(engines);
             _renderDetect(st.detect || {});
-            const z2row = document.getElementById('gv-zapret2-row');
-            if (z2row) z2row.classList.toggle('hidden', !(st.detect || {}).ext);
+            _renderZapret2Row((st.detect || {}).ext);
             _renderEngine(st.engine || {}, st.active_engine, st.detect || {});
             _renderSearch(st.search || {}, auto);
         } catch (e) {
@@ -880,6 +897,9 @@ const GenevaPage = (() => {
                 await API.post('/api/geneva/auto/enable', { confirm: true }, { timeout: 90000 });
             }
             Toast.success(_tr('geneva.auto.enabled'));
+            // сервер выключил ускорение NAT — карточка должна показать
+            // это сразу, не дожидаясь перерисовки страницы
+            _loadNat();
         } catch (e) {
             Toast.error(errText(e) + (e.data && e.data.hint ? ' — ' + e.data.hint : ''));
         } finally {
@@ -890,6 +910,18 @@ const GenevaPage = (() => {
 
     /* ───────── ускорение NAT роутера ───────── */
     // Опросом не читается: на Keenetic состояние — запуск ndmc.
+
+    // Галка методов zapret2: строка видна только с geneva_c 2.0, и пока
+    // она снята — под ней яркое предупреждение (не только toast при
+    // переключении: старые пользователи со снятой галкой должны видеть
+    // возможную причину ненахождения стратегий прямо на странице).
+    function _renderZapret2Row(ext) {
+        const row = document.getElementById('gv-zapret2-row');
+        const z2 = document.getElementById('gv-zapret2');
+        const warn = document.getElementById('gv-zapret2-warn');
+        if (row) row.classList.toggle('hidden', !ext);
+        if (warn) warn.hidden = !(ext && z2 && !z2.checked);
+    }
 
     function _renderNat(n) {
         const box = document.getElementById('gv-nat');
@@ -905,6 +937,10 @@ const GenevaPage = (() => {
             if (n.hardware) parts.push(_tr('geneva.nat.hardware'));
             st.textContent = ' — ' + (parts.length ? parts.join(', ') : _tr('geneva.nat.off'));
         }
+        // включённое ускорение — яркая причина, почему стратегии могут
+        // не подбираться: видно без открытия подтверждения
+        const w = document.getElementById('gv-nat-warn');
+        if (w) w.hidden = !n.enabled;
     }
 
     async function _loadNat() {
@@ -955,6 +991,8 @@ const GenevaPage = (() => {
         if (g && a.max_groups) g.value = a.max_groups;
         const t = document.getElementById('gv-auto-tunnels');
         if (t && typeof a.help_tunnels === 'boolean') t.checked = a.help_tunnels;
+        const cd = document.getElementById('gv-auto-cooldown');
+        if (cd && typeof a.retry_cooldown === 'boolean') cd.checked = a.retry_cooldown;
         _autoSettingsShown = true;
         _loadAutoLists();
     }
@@ -984,7 +1022,8 @@ const GenevaPage = (() => {
         // кнопка сохраняет всё, что видно на экране.
         for (const [id, key] of [['gv-list-byname', 'by_name'],
                                   ['gv-list-split', 'split_workers'],
-                                  ['gv-list-final', 'final_check']]) {
+                                  ['gv-list-final', 'final_check'],
+                                  ['gv-auto-cooldown', 'retry_cooldown']]) {
             const el = document.getElementById(id);
             if (el) body[key] = !!el.checked;
         }
@@ -1445,13 +1484,18 @@ const GenevaPage = (() => {
             parseInt(val('gv-population'), 10) || 30,
             parseInt(val('gv-generations'), 10) || 15];
         const pause = document.getElementById('gv-pause');
+        const z2row = document.getElementById('gv-zapret2-row');
+        const z2 = document.getElementById('gv-zapret2');
         return {
             host: (val('gv-host', '') || '').trim(),
             probe: val('gv-probe', 'tls'),
             population, generations,
             workers: parseInt(val('gv-workers'), 10) || 1,
             pause_bypass: pause ? !!pause.checked : true,
-            zapret2: !!(document.getElementById('gv-zapret2') || {}).checked,
+            // скрытая строка (geneva_c 1.x) шлёт явное false: серверное
+            // умолчание True не должно превращаться в предупреждение
+            zapret2: !!(z2row && !z2row.classList.contains('hidden') &&
+                        z2 && z2.checked),
             final_check: !!(document.getElementById('gv-final-check') || {}).checked,
         };
     }
@@ -1713,7 +1757,10 @@ const GenevaPage = (() => {
             const pause = document.getElementById('gv-pause');
             if (pause && s.pause_bypass === false) pause.checked = false;
             const z2 = document.getElementById('gv-zapret2');
-            if (z2 && s.zapret2) z2.checked = true;
+            // сохранённое «выключено» уважаем: галка по умолчанию
+            // включена, но осознанный выбор пользователя важнее
+            if (z2 && typeof s.zapret2 === 'boolean') z2.checked = s.zapret2;
+            _renderZapret2Row(((_last || {}).detect || {}).ext);
             _settingsFilled = true;
         } catch (_) { /* форма останется с умолчаниями */ }
     }

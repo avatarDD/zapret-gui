@@ -109,6 +109,9 @@ def auto_settings(cfg=None) -> dict:
             # итоговая проверка (связанные ресурсы сайта) — общая с
             # ручным подбором: geneva.final_check
             "final_check": final_check_enabled(cfg),
+            # кулдаун повторов «не найдено» (issue #501): важные сервисы
+            # не ждут роста в любом случае
+            "retry_cooldown": bool(raw.get("retry_cooldown", True)),
             "exclude": [str(x) for x in excl if x][:gal.MAX_ENTRIES]
             if isinstance(excl, list) else [],
             "lists": {
@@ -549,7 +552,11 @@ class GenevaAutoManager:
             cfg.save()
             self._start()
             self.note("режим включён", en="mode enabled")
-            return {"ok": True, "enabled": True}
+        # вне замка: на Keenetic это пара запусков ndmc, на «зависшем»
+        # роутере каждый тянет до 20 секунд — страница «Авто» не должна
+        # подвисать в этот момент (как и в boot())
+        self._offload_default_off()
+        return {"ok": True, "enabled": True}
 
     def disable(self, reason: str = "") -> dict:
         with self._lock:
@@ -585,6 +592,9 @@ class GenevaAutoManager:
                 self._start()
             self.note("режим поднят после загрузки",
                       en="mode restored after boot")
+            # роутер мог включить ускорение NAT сам (Keenetic: PPE по
+            # умолчанию) — режиму нужны полные потоки устройств
+            self._offload_default_off()
             return
         self._cleanup()
 
@@ -619,6 +629,9 @@ class GenevaAutoManager:
 
     def _start(self) -> None:
         self.load()
+        # галка кулдауна действует и после перезагрузки: книга создаётся
+        # заново в load(), умолчание там — включён
+        self.book.cooldown = self.settings()["retry_cooldown"]
         obs = self.observer()
         obs.set_exclude(_addresses(self.settings()["exclude"]))
         obs.help_tunnels = self.settings()["help_tunnels"]
@@ -1433,12 +1446,21 @@ class GenevaAutoManager:
             self.note(OFFLOAD_TEXT, "warning", en=OFFLOAD_TEXT_EN)
         self.offload = on
 
+    def _nat_impl(self):
+        """Единственный ``NatOffload``: ``enable``/``boot`` и воркер
+        ``_check_offload`` добираются до него из разных потоков — без
+        замка каждый создал бы свой экземпляр (объект без состояния,
+        гонка была бы доброкачественной, но поведение должно быть
+        одним и тем же)."""
+        with self._lock:
+            if self._nat is None:
+                from core.nat_offload import get_nat_offload
+                self._nat = get_nat_offload()
+            return self._nat
+
     def _offload_config(self) -> bool:
         """Ускорение включено в настройках роутера (OpenWrt/Keenetic)."""
-        if self._nat is None:
-            from core.nat_offload import get_nat_offload
-            self._nat = get_nat_offload()
-        return bool(self._nat.status().get("enabled"))
+        return bool(self._nat_impl().status().get("enabled"))
 
     def recheck_offload(self) -> None:
         """После переключения на странице: без ожидания 20 срезов."""
@@ -1447,6 +1469,32 @@ class GenevaAutoManager:
             self._check_offload()
         else:
             self.offload = False
+
+    def _offload_default_off(self) -> None:
+        """Ускорение NAT по умолчанию выключено: с ним geneva видит
+        только начало соединений устройств, и стратегии подбираются
+        хуже или не подбираются вовсе. Выключаем при включении режима
+        и после загрузки, не дожидаясь предупреждения через 20 срезов.
+        Галка на карточке остаётся: осознанно включивший получит
+        предупреждение, но его выбор уважается."""
+        try:
+            if not self._offload_config():
+                return
+            res = self._nat.set(False)
+            if res.get("ok"):
+                self.offload = False
+                self.note("ускорение NAT выключено: без него geneva видит "
+                          "потоки устройств, а не только начало соединений",
+                          en="NAT offload disabled: without it geneva sees "
+                          "device flows, not just connection starts")
+            else:
+                self.note("ускорение NAT не выключилось: %s"
+                          % res.get("error", "ошибка"), "warning",
+                          en="NAT offload disable failed: %s"
+                          % res.get("error", "error"))
+        except Exception as e:                  # noqa: BLE001
+            log.debug("geneva-auto: выключение ускорения NAT: %s" % e,
+                      source="geneva")
 
     def _hosts(self, services, trials):
         """Процесс «по имени» (``by_name``): профили и исключения, или
@@ -2033,11 +2081,11 @@ class GenevaAutoManager:
 
     def update_settings(self, values: dict) -> dict:
         """Настройки с карточки «Авто»: ``workers`` (1–64), ``max_groups``
-        (1–64), ``help_tunnels`` (bool) и ``exclude`` (адреса серверов,
-        списком или текстом через пробел, запятую или строку). Новое
-        число воркеров действует со следующего круга подбора, число
-        групп — со следующего применения, исключения — со следующего
-        среза."""
+        (1–64), ``help_tunnels`` (bool), ``retry_cooldown`` (bool) и
+        ``exclude`` (адреса серверов, списком или текстом через пробел,
+        запятую или строку). Новое число воркеров действует со следующего
+        круга подбора, число групп — со следующего применения, исключения
+        — со следующего среза; галка кулдауна повторов — сразу."""
         import ipaddress
         values = values if isinstance(values, dict) else {}
         cfg = self.cfg()
@@ -2068,6 +2116,14 @@ class GenevaAutoManager:
         if "final_check" in values and \
                 not isinstance(values["final_check"], bool):
             return bad("final_check: true или false")
+        # кулдаун повторов «не найдено» (issue #501): выкл — все
+        # сервисы перепроверяются каждые 15 минут, важные и так не
+        # ждут (плоские 30 минут)
+        if "retry_cooldown" in values and \
+                not isinstance(values["retry_cooldown"], bool):
+            return bad("retry_cooldown: true или false")
+        if "retry_cooldown" in values:
+            raw["retry_cooldown"] = values["retry_cooldown"]
         if "exclude" in values:
             # «Не трогать»: домены, адреса и подсети (geneva берёт их как
             # есть — без масок и AS)
@@ -2085,6 +2141,20 @@ class GenevaAutoManager:
             cfg.set("geneva", "final_check", values["final_check"])
         cfg.save()
         st = self.settings()
+        # пауза «не найдено» читается из книги прямо при переходе:
+        # новая галка действует сразу, без перезапуска режима
+        if "retry_cooldown" in values:
+            self.book.cooldown = values["retry_cooldown"]
+            self.note("кулдаун повторного подбора %s" %
+                      ("включён: пауза растёт от часа до суток, важные "
+                       "сервисы ждут плоские 30 минут"
+                       if values["retry_cooldown"] else
+                       "выключен: перепроверка каждые 15 минут"),
+                      en="retry cooldown %s" %
+                      ("on: pause grows from an hour to a day, important "
+                       "services wait a flat 30 minutes"
+                       if values["retry_cooldown"] else
+                       "off: rechecked every 15 minutes"))
         with self._lock:
             if self._applier is not None:
                 self._applier.max_groups = st["max_groups"]
@@ -2109,7 +2179,9 @@ class GenevaAutoManager:
                 "help_tunnels": st["help_tunnels"],
                 "exclude": st["exclude"],
                 "split_workers": st["split_workers"],
-                "by_name": st["by_name"]}
+                "by_name": st["by_name"],
+                "final_check": st["final_check"],
+                "retry_cooldown": st["retry_cooldown"]}
 
     # ── обмен найденными стратегиями ──
 

@@ -265,12 +265,17 @@ def passing(results, limit: int = VERIFY_TOP, skip=()) -> list:
     return out[:limit]
 
 
-def next_generations(memo: dict, checkpoint_exists: bool):
-    """``(generations, resume)``: продолжение — +5 поколений к прошлым."""
+def next_generations(memo: dict, checkpoint_exists: bool,
+                     first: int = None, more: int = None):
+    """``(generations, resume)``: продолжение — ``+more`` поколений к
+    прошлым, первый запуск — ``first`` (важные сервисы приходят с
+    большей глубиной, см. :func:`core.geneva_auto.evolve_depth`)."""
+    first = ga.GENERATIONS if first is None else first
+    more = ga.MORE_GENERATIONS if more is None else more
     done = int((memo or {}).get("generations") or 0)
     if checkpoint_exists and done > 0:
-        return min(200, done + ga.MORE_GENERATIONS), True
-    return ga.GENERATIONS, False
+        return min(200, done + more), True
+    return first, False
 
 
 # ───────────────────────────── подбор ───────────────────────────────
@@ -505,7 +510,11 @@ class AutoSearch:
         db = db_path(self._p()["auto"], s)
         seed_db(self._p().get("db", ""), db)
         memo = _read_json(memo_path)
-        gens, resume = next_generations(memo, os.path.isfile(ckpt))
+        # важные сервисы подбираются глубже (issue #501): полная
+        # глубина действует и на первый запуск, и на продолжение
+        first_gens, more_gens = ga.evolve_depth(s)
+        gens, resume = next_generations(memo, os.path.isfile(ckpt),
+                                        first_gens, more_gens)
         self._set(phase="evolve", generations=gens,
                   total=ga.POPULATION * gens)
         st = self._job("evolve", s, cmd, checkpoint=ckpt, generations=gens,
@@ -513,7 +522,7 @@ class AutoSearch:
         if st is not None and resume and st.get("status") == "error":
             # checkpoint не подошёл (другой бинарник, другие параметры):
             # заново, а не «не найдено»
-            gens, resume = ga.GENERATIONS, False
+            gens, resume = first_gens, False
             st = self._job("evolve", s, cmd, checkpoint=ckpt,
                            generations=gens, resume=False, db=db)
         if st is None or (not st.get("busy") and

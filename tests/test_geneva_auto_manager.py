@@ -84,6 +84,25 @@ class FakeObserver:
         return out
 
 
+class FakeNat:
+    """Ускорение NAT для тестов: включено и переключается."""
+
+    def __init__(self, enabled=True, ok=True):
+        self.enabled = enabled
+        self.ok = ok
+        self.calls = []
+
+    def status(self):
+        return {"supported": True, "platform": "keenetic",
+                "enabled": self.enabled, "software": self.enabled,
+                "hardware": False, "error": ""}
+
+    def set(self, on):
+        self.calls.append(on)
+        self.enabled = on
+        return dict(self.status(), ok=self.ok)
+
+
 class FakeProbes:
     def __init__(self, answers=None):
         self.answers = answers or {}
@@ -631,6 +650,61 @@ class TestEnable(_Base):
         self.gm.stop.assert_called_once()
         m.disable()
 
+    def test_enable_turns_off_nat_offload(self):
+        # умолчание: «Авто» включается с выключенным ускорением NAT —
+        # с ним geneva видит только начало соединений и подбор деградирует
+        m = self.manager()
+        nat = FakeNat(enabled=True)
+        with mock.patch("core.bypass_engine._nfqws_busy", return_value={}), \
+                mock.patch("core.nat_offload.get_nat_offload",
+                           return_value=nat):
+            r = m.enable(confirm=True)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(nat.calls, [False])
+        self.assertFalse(m.status()["offload"])
+        self.assertTrue(any("NAT выключено" in j["text"]
+                            for j in m.journal))
+        m.disable()
+
+    def test_enable_keeps_offload_off(self):
+        # уже выключено — ничего не переключаем, журнал чист
+        m = self.manager()
+        nat = FakeNat(enabled=False)
+        with mock.patch("core.bypass_engine._nfqws_busy", return_value={}), \
+                mock.patch("core.nat_offload.get_nat_offload",
+                           return_value=nat):
+            r = m.enable(confirm=True)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(nat.calls, [])
+        m.disable()
+
+    def test_enable_offload_failure_is_warning_not_error(self):
+        # не выключилось — режим всё равно включён, предупреждение в журнале
+        m = self.manager()
+        nat = FakeNat(enabled=True, ok=False)
+        with mock.patch("core.bypass_engine._nfqws_busy", return_value={}), \
+                mock.patch("core.nat_offload.get_nat_offload",
+                           return_value=nat):
+            r = m.enable(confirm=True)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(nat.calls, [False])
+        self.assertTrue(any("не выключилось" in j["text"]
+                            for j in m.journal))
+        m.disable()
+
+    def test_lazy_nat_single_instance(self):
+        # enable/boot и воркер _check_offload добираются до NatOffload из
+        # разных потоков: ленивая инициализация под замком создаёт
+        # ровно один экземпляр
+        m = self.manager()
+        nat = FakeNat(enabled=True)
+        with mock.patch("core.nat_offload.get_nat_offload",
+                        return_value=nat) as g:
+            self.assertTrue(m._offload_config())
+            self.assertTrue(m._offload_config())
+        g.assert_called_once()
+        self.assertIs(m._nat, nat)
+
     def test_boot(self):
         m = self.manager()
         with mock.patch("core.geneva_auto_fw.remove") as rm:
@@ -646,6 +720,22 @@ class TestEnable(_Base):
         m.shutdown()
         self.assertFalse(m.running)
         self.assertTrue(am.auto_settings(self.cfg)["enabled"])  # остаётся
+
+    def test_boot_with_offload_turns_it_off(self):
+        # после загрузки роутер мог включить ускорение сам (Keenetic:
+        # PPE по умолчанию) — режим восстановлен, выключаем снова
+        auto = dict(self.cfg.get("geneva", "auto"))
+        auto["enabled"] = True
+        self.cfg.set("geneva", "auto", auto)
+        nat = FakeNat(enabled=True)
+        with mock.patch("core.nat_offload.get_nat_offload",
+                       return_value=nat):
+            m = self.manager()
+            m.boot()
+        self.assertTrue(m.running)
+        self.assertEqual(nat.calls, [False])
+        self.assertFalse(m.status()["offload"])
+        m.shutdown()
 
     def test_update_settings_from_page(self):
         m = self.manager()
@@ -671,6 +761,35 @@ class TestEnable(_Base):
         self.assertTrue(m.update_settings({"workers": top})["ok"])
         self.assertEqual(am.auto_settings(self.cfg)["workers"], top)
         self.assertEqual(m.search().workers, top)
+
+    def test_update_settings_retry_cooldown(self):
+        # issue #501: галка «кулдаун повторного подбора» — включена по
+        # умолчанию, действует сразу и переживает перезапуск
+        m = self.manager()
+        st = am.auto_settings(self.cfg)
+        self.assertTrue(st["retry_cooldown"])
+        self.assertTrue(m.book.cooldown)
+        res = m.update_settings({"retry_cooldown": False})
+        self.assertTrue(res["ok"])
+        self.assertFalse(res["retry_cooldown"])
+        self.assertFalse(am.auto_settings(self.cfg)["retry_cooldown"])
+        self.assertFalse(m.book.cooldown)          # книга узнала сразу
+        # не-bool отклоняется, ничего не сохраняется
+        self.assertFalse(m.update_settings({"retry_cooldown": "no"})["ok"])
+        self.assertFalse(am.auto_settings(self.cfg)["retry_cooldown"])
+        m.update_settings({"retry_cooldown": True})
+        self.assertTrue(m.book.cooldown)
+        # после перезапуска режима галка читается из конфига
+        m.shutdown()
+        m2 = self.manager()
+        m2.update_settings({"retry_cooldown": False})
+        m2.enable({"need_confirm": True})
+        self.assertFalse(m2.book.cooldown)
+        m2.shutdown()
+        m3 = self.manager()
+        m3._start()
+        self.assertFalse(m3.book.cooldown)        # boot/_start тоже синит
+        m3.shutdown()
 
     def test_update_tunnels_and_exclude(self):
         m = self.manager()

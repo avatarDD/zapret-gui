@@ -148,8 +148,11 @@ class NatOffload:
                 return dict(out, ok=False, error_code="command_failed",
                             error="%s: %s" % (" ".join(argv),
                                               text.strip()[:300]))
-        log.info("ускорение NAT %s (по запросу пользователя)"
-                 % ("включено" if enabled else "выключено"), source="geneva")
+        # текст нейтрален: вызывает и галка пользователя, и режим «Авто»
+        # (geneva_auto_manager._offload_default_off) — источник виден по
+        # журналу рядом
+        log.info("ускорение NAT %s" % ("включено" if enabled else "выключено"),
+                 source="geneva")
         return dict(self.status(), ok=True)
 
     @staticmethod

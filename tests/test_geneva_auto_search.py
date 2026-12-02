@@ -20,6 +20,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 from core import geneva_auto as ga
+from core import geneva_auto_lists as gal
 from core import geneva_auto_probes as pr
 from core import geneva_auto_search as gs
 from core import geneva_manager as gm
@@ -136,6 +137,19 @@ class TestPure(unittest.TestCase):
                          (10, False))
         self.assertEqual(gs.next_generations({"generations": 10}, True),
                          (15, True))
+
+    def test_next_generations_important_depth(self):
+        # важные сервисы (issue #501): первая попытка глубже и
+        # продолжение прибавляет больше
+        self.assertEqual(gs.next_generations(
+            {}, False, ga.GENERATIONS_IMPORTANT,
+            ga.MORE_GENERATIONS_IMPORTANT), (25, False))
+        self.assertEqual(gs.next_generations(
+            {"generations": 25}, True, ga.GENERATIONS_IMPORTANT,
+            ga.MORE_GENERATIONS_IMPORTANT), (35, True))
+        # потолок прежний
+        self.assertEqual(gs.next_generations(
+            {"generations": 195}, True, 25, 10), (200, True))
 
     def test_job_params(self):
         p = gs.job_params(web_service(), cmd="c", workers=40)
@@ -594,6 +608,24 @@ class TestAutoSearch(unittest.TestCase):
         res = self.run_search(self.search(g, p), s)
         evo = [j for j in g.jobs if j[0] == "evolve"]
         self.assertEqual((evo[-1][1]["generations"], evo[-1][3]), (15, True))
+        self.assertEqual(res.outcome, gs.NOT_FOUND)
+
+    def test_important_searches_deeper(self):
+        # issue #501: важные подбираются полной глубиной — 25 поколений
+        # с первой попытки и +10 за продолжение (у прочих 10 и +5)
+        g = FakeGeneva(evolve_results=[])
+        p = FakeProbes()
+        s = web_service(priority=gal.IMPORTANT)
+        res = self.run_search(self.search(g, p), s)
+        self.assertEqual(res.outcome, gs.NOT_FOUND)
+        evo = [j for j in g.jobs if j[0] == "evolve"]
+        self.assertEqual((evo[-1][1]["generations"], evo[-1][3]),
+                         (ga.GENERATIONS_IMPORTANT, False))
+        res = self.run_search(self.search(g, p), s)
+        evo = [j for j in g.jobs if j[0] == "evolve"]
+        self.assertEqual((evo[-1][1]["generations"], evo[-1][3]),
+                         (ga.GENERATIONS_IMPORTANT +
+                          ga.MORE_GENERATIONS_IMPORTANT, True))
         self.assertEqual(res.outcome, gs.NOT_FOUND)
 
     def test_failed_verification_removes_trial(self):
