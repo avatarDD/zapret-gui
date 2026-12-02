@@ -13,6 +13,7 @@
 import unittest
 
 from core import geneva_auto as ga
+from core import geneva_auto_lists as gal
 
 
 def sample(key="dns:93.184.216.53", kind=ga.DNS, transport="udp",
@@ -308,6 +309,67 @@ class TestBookTransitions(unittest.TestCase):
         self.assertEqual(hours, [1, 2, 4, 8, 16, 24, 24])
         b.applied(s.key, "S", 1, now)
         self.assertEqual(s.attempts, 0)              # успех сбрасывает
+
+    def test_not_found_important_never_grows(self):
+        # issue #501: важные сервисы не ждут растущего кулдауна —
+        # пауза плоская, сколько бы попыток ни было
+        b = self.suspected_book()
+        s = b.services[0]
+        s.priority = gal.IMPORTANT
+        now = 1000.0
+        for i in range(4):
+            b.not_found(s.key, now)
+            self.assertAlmostEqual(s.next_check - now,
+                                   ga.RETRY_PAUSE_IMPORTANT)
+            now = s.next_check
+        self.assertEqual(s.attempts, 4)              # рост не нужен, но
+        # попытки считаются — галка не трогает счётчик
+
+    def test_not_found_cooldown_off_is_flat(self):
+        # галка «кулдаун» снята: все не-важные перепроверяются часто
+        b = self.suspected_book()
+        b.cooldown = False
+        s = b.services[0]
+        now = 1000.0
+        for _ in range(3):
+            b.not_found(s.key, now)
+            self.assertAlmostEqual(s.next_check - now, ga.RETRY_PAUSE_FLAT)
+            now = s.next_check
+        # вернули галку — рост продолжается с той же попытки
+        b.cooldown = True
+        b.not_found(s.key, now)
+        self.assertAlmostEqual(s.next_check - now, ga.RETRY_PAUSE * 8)
+
+    def test_not_found_text_names_the_pause(self):
+        b = self.suspected_book()
+        s = b.services[0]
+        b.not_found(s.key, 100)
+        self.assertIn("через 1 ч", s.why)
+        s.priority = gal.IMPORTANT
+        b.not_found(s.key, 200)
+        self.assertIn("через 30 мин", s.why)
+        b.cooldown = False
+        s.priority = 1
+        b.not_found(s.key, 300)
+        self.assertIn("через 15 мин", s.why)
+
+    def test_evolve_depth_for_important(self):
+        # важным — полная глубина с первой попытки, прочим — обычная
+        s = ga.Service(key="web:1.2.3.4", kind=ga.WEB)
+        s.priority = gal.IMPORTANT
+        self.assertEqual(ga.evolve_depth(s),
+                         (ga.GENERATIONS_IMPORTANT,
+                          ga.MORE_GENERATIONS_IMPORTANT))
+        self.assertGreater(ga.GENERATIONS_IMPORTANT, ga.GENERATIONS)
+        s.priority = 1
+        self.assertEqual(ga.evolve_depth(s),
+                         (ga.GENERATIONS, ga.MORE_GENERATIONS))
+
+    def test_pause_text(self):
+        self.assertEqual(ga.pause_text(ga.RETRY_PAUSE), "1 ч")
+        self.assertEqual(ga.pause_text(ga.DAY), "24 ч")
+        self.assertEqual(ga.pause_text(ga.RETRY_PAUSE_IMPORTANT), "30 мин")
+        self.assertEqual(ga.pause_text(ga.RETRY_PAUSE_FLAT), "15 мин")
 
     def test_reset_and_interrupted(self):
         b = self.suspected_book()

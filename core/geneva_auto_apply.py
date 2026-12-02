@@ -32,6 +32,15 @@ from core import geneva_auto as ga
 from core.log_buffer import log
 
 
+def _num(value) -> int:
+    """Число из ответа движка: ``ctl``-сокет отдаёт JSON, но данные
+    чужие — мусорное ``n``/``fired`` не должно ронять телеметрию."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def assign_queues(groups, current: dict, max_groups: int = ga.MAX_GROUPS,
                   base: int = ga.QUEUE_BASE) -> dict:
     """``[ga.Group]`` → ``{очередь: ga.Group}``.
@@ -102,6 +111,13 @@ class Applier:
         self.host = {}               # итог процесса «по имени»
         self.last = {}               # итог последнего apply
         self._stats = {}             # {q|имя профиля: (t, stats)}
+        # телеметрия профилей: ``ext_flows`` — только ЖИВЫЕ потоки, их
+        # счётчики исчезают вместе с потоком; «пакетов» в карточке копим
+        # сами, дельтами по потокам (issue: «Работающие стратегии» всегда
+        # показывали 0). ``_flow_seen``: ключ потока → (out, in) в прошлый
+        # срез, ``_pkts``: профиль → накопительно [out, in].
+        self._flow_seen = {}
+        self._pkts = {}
 
     def _gm(self):
         if self._geneva is None:
@@ -285,9 +301,22 @@ class Applier:
             self.mode = "profiles"
             self.rules = rules
             self.host = host
-            for key in list(self._stats):
-                if key not in {p.name for p in self.profiles}:
-                    del self._stats[key]
+            # ушедшие профили не тянут за собой телеметрию: ``_pkts``
+            # чистим тем же циклом, что и ``_stats``, — на живом
+            # процессе («reloaded»/«updated») их уже никто не читает
+            names = {p.name for p in self.profiles}
+            for store in (self._stats, self._pkts):
+                for key in list(store):
+                    if key not in names:
+                        del store[key]
+            # новый процесс — счётчики потоков с нуля: прошлые значения
+            # ``_flow_seen`` относились к другому pid, дельты были бы
+            # отрицательными и молча съедали бы живой трафик. Живой
+            # процесс («reloaded»/«updated») не трогаем — его счётчики
+            # непрерывны.
+            if res.get("action") == "started":
+                self._flow_seen = {}
+                self._pkts = {}
             out = {"ok": bool(res.get("ok", True)) and bool(fw.get("ok")),
                    "mode": "profiles", "backend": fw.get("backend", ""),
                    "error": fw.get("error") or res.get("error", "") or
@@ -378,12 +407,103 @@ class Applier:
                 self.rules = []
                 self.host = {}
                 self._stats = {}
+                self._flow_seen = {}
+                self._pkts = {}
 
     # ── телеметрия ──
 
+    @staticmethod
+    def _flow_counts(flows) -> dict:
+        """Счётчики по профилям из ``ctl ext_flows``: у каждого потока
+        есть имя профиля. ``{имя профиля: {"flows", "pkts_out",
+        "pkts_in"}}`` — дешёвая замена счётчикам: ``stats`` у процесса
+        общие на все профили."""
+        out = {}
+        for f in (flows or {}).get("flows") or ():
+            name = str(f.get("profile") or "")
+            if not name:
+                continue
+            item = out.setdefault(name, {"flows": 0, "pkts_out": 0,
+                                         "pkts_in": 0})
+            item["flows"] += 1
+            item["pkts_out"] += _num((f.get("out") or {}).get("n"))
+            item["pkts_in"] += _num((f.get("in") or {}).get("n"))
+        return out
+
+    def _flow_deltas(self, flows) -> dict:
+        """Прирост пакетов по профилям с прошлого среза.
+
+        ``ext_flows`` показывает только ЖИВЫЕ потоки: простаивающий
+        вытесняется, и его счётчик исчезает вместе с ним — сумма по
+        срезу почти всегда занижена («пакетов 0» у давно работающей
+        стратегии). Копим сами: для каждого потока помним прошлый
+        ``n`` и берём только прирост. Ключ — профиль и пятёрка
+        адресов/портов: поля ``n`` уникальны в пределах потока.
+
+        Поток, исчезнувший из среза, забываем (его счётчик уже не
+        вернётся), но только если срез полный: при ``truncated``
+        часть живых просто не попала в ответ, и «новый» поток на
+        следующем срезе принёс бы свой ``n`` целиком второй раз.
+        ``{профиль: [прирост out, прирост in]}``.
+        """
+        out = {}
+        live = set()
+        for f in (flows or {}).get("flows") or ():
+            name = str(f.get("profile") or "")
+            if not name:
+                continue
+            key = (name, str(f.get("proto") or ""),
+                   str(f.get("client") or ""), str(f.get("cport") or ""),
+                   str(f.get("server") or ""), str(f.get("sport") or ""))
+            live.add(key)
+            n_out = _num((f.get("out") or {}).get("n"))
+            n_in = _num((f.get("in") or {}).get("n"))
+            prev = self._flow_seen.get(key)
+            if prev is None:
+                d_out, d_in = n_out, n_in
+            else:
+                d_out = max(0, n_out - prev[0])
+                d_in = max(0, n_in - prev[1])
+            self._flow_seen[key] = (n_out, n_in)
+            acc = out.setdefault(name, [0, 0])
+            acc[0] += d_out
+            acc[1] += d_in
+        if not (flows or {}).get("truncated"):
+            for key in [k for k in self._flow_seen if k not in live]:
+                del self._flow_seen[key]
+        # страховка от вечного роста карты на роутере с короткими
+        # потоками: чистка по таймауту-времени есть, но карта живёт
+        # в памяти процесса GUI и не должна расти бесконечно
+        if len(self._flow_seen) > 8192:
+            self._flow_seen.clear()
+        return out
+
+    @staticmethod
+    def _tree_fired(total: dict) -> dict:
+        """``{строка дерева: сработано}`` из общих счётчиков ``stats``:
+        у geneva нет срабатываний по профилям, но ``fired`` привязан к
+        дереву, а дерево целиком входит в строку стратегии профиля."""
+        out = {}
+        for key in ("out_trees", "in_trees"):
+            for t in total.get(key) or ():
+                tree = str((t or {}).get("tree") or "")
+                if tree:
+                    out[tree] = out.get(tree, 0) + _num(
+                        (t or {}).get("fired"))
+        return out
+
+    @staticmethod
+    def _profile_triggered(strategy: str, trees: dict) -> int:
+        """Срабатывания стратегии профиля: сумма ``fired`` деревьев,
+        целиком входящих в её строку. Одно дерево в двух профилях
+        засчитывается обоим — разделить их по данным движка нельзя."""
+        return sum(n for tree, n in trees.items() if tree in strategy)
+
     def _profile_stats(self) -> dict:
         """Телеметрия профилей: потоки по профилям (``ext_flows``) и
-        общие счётчики процесса (``stats``)."""
+        общие счётчики процесса (``stats``). ``flows`` — сколько живых
+        сейчас; ``pkts_*`` и ``triggered`` — накопительные с запуска
+        процесса (живые срезы теряют простаивающие потоки)."""
         gm = self._gm()
         with self._lock:
             now = self._clock()
@@ -396,12 +516,14 @@ class Applier:
                     log.debug("geneva-auto: ext_flows: %s" % e,
                               source="geneva")
             per = self._flow_counts(flows)
+            deltas = self._flow_deltas(flows)
             total = {}
             try:
                 total = gm.auto_engine_stats() or {}
             except Exception as e:                  # noqa: BLE001
                 log.debug("geneva-auto: stats профилей: %s" % e,
                           source="geneva")
+            trees = self._tree_fired(total) if total.get("ok") else {}
             out = {}
             for p in self.profiles:
                 item = {"strategy": p.strategy,
@@ -409,9 +531,15 @@ class Applier:
                             total.get("ok")),
                         "profile": p.name}
                 cnt = per.get(p.name) or {}
+                # накопительные пакеты: прирост среза + прошлое
+                cum = self._pkts.get(p.name) or [0, 0]
+                d = deltas.get(p.name) or [0, 0]
+                cum = [cum[0] + d[0], cum[1] + d[1]]
+                self._pkts[p.name] = cum
                 item["stats"] = {"flows": cnt.get("flows", 0),
-                                 "pkts_out": cnt.get("pkts_out", 0),
-                                 "pkts_in": cnt.get("pkts_in", 0)}
+                                 "pkts_out": cum[0], "pkts_in": cum[1],
+                                 "triggered": self._profile_triggered(
+                                     p.strategy, trees) if trees else 0}
                 prev = self._stats.get(p.name)
                 if prev:
                     item["rate"] = rates(prev[1], item["stats"],
@@ -428,24 +556,6 @@ class Applier:
                     item["error"] = total["error"]
                 out[p.name] = item
             return out
-
-    @staticmethod
-    def _flow_counts(flows) -> dict:
-        """Счётчики по профилям из ``ctl ext_flows``: у каждого потока
-        есть имя профиля. ``{имя профиля: {"flows", "pkts_out",
-        "pkts_in"}}`` — дешёвая замена счётчикам: ``stats`` у процесса
-        общие на все профили."""
-        out = {}
-        for f in (flows or {}).get("flows") or ():
-            name = str(f.get("profile") or "")
-            if not name:
-                continue
-            item = out.setdefault(name, {"flows": 0, "pkts_out": 0,
-                                         "pkts_in": 0})
-            item["flows"] += 1
-            item["pkts_out"] += int((f.get("out") or {}).get("n") or 0)
-            item["pkts_in"] += int((f.get("in") or {}).get("n") or 0)
-        return out
 
     def stats(self) -> dict:
         """``{q: {stats, rate, strategy, services}}`` по живым группам, а
