@@ -636,12 +636,128 @@ class TestApplierProfiles(unittest.TestCase):
         self.assertEqual(len(names), 2)
         first = st[names[0]]
         self.assertEqual(first["stats"], {"flows": 1, "pkts_out": 2,
-                                          "pkts_in": 1})
+                                          "pkts_in": 1, "triggered": 0})
         # чужие имена профилей не смешиваются
         self.assertEqual(sum(v["stats"]["flows"] for v in st.values()), 1)
         self.assertEqual(first["engine"]["workers"], 2)
         t[0] = 102.0
         self.assertEqual(a.stats()[names[0]]["rate"]["pkts_out"], 0.0)
+
+    def test_profile_stats_survive_flow_disappearance(self):
+        """Живой срез теряет простаивающие потоки — накопительные
+        счётчики карточки «Работающие стратегии» не должны обнуляться
+        вместе с ними."""
+        gmf, fwf = FakeProfilesGM(), FakeSpanFW()
+        a = ap.Applier(geneva=gmf, fw=fwf, workers=2)
+        a.apply_services(self._services())
+        name = a.profiles[0].name
+        flow = {"profile": name, "proto": "tcp", "client": "192.168.1.10",
+                "cport": "40000", "server": "93.184.216.1",
+                "sport": "443"}
+        gmf.flows = {"ok": True, "flows": [dict(flow, **{"out": {"n": 2},
+                                                        "in": {"n": 1}})]}
+        self.assertEqual(a.stats()[name]["stats"]["pkts_out"], 2)
+        # поток жив, счётчики выросли — берём только прирост
+        gmf.flows["flows"][0]["out"]["n"] = 5
+        gmf.flows["flows"][0]["in"]["n"] = 2
+        self.assertEqual(a.stats()[name]["stats"]["pkts_out"], 5)
+        self.assertEqual(a.stats()[name]["stats"]["pkts_in"], 2)
+        # поток исчез из среза (вытеснен) — накопленное остаётся
+        gmf.flows = {"ok": True, "flows": []}
+        st = a.stats()[name]["stats"]
+        self.assertEqual((st["pkts_out"], st["pkts_in"]), (5, 2))
+        self.assertEqual(st["flows"], 0)
+        # новый поток того же профиля — считает свой n целиком
+        gmf.flows = {"ok": True, "flows": [dict(flow, cport="40001",
+                                               **{"out": {"n": 1},
+                                                  "in": {"n": 0}})]}
+        st = a.stats()[name]["stats"]
+        self.assertEqual((st["pkts_out"], st["pkts_in"]), (6, 2))
+
+    def test_profile_stats_triggered_from_trees(self):
+        """«Сработало» — по деревьям из общих stats: дерево целиком
+        входит в строку стратегии профиля."""
+        gmf, fwf = FakeProfilesGM(), FakeSpanFW()
+        a = ap.Applier(geneva=gmf, fw=fwf, workers=2)
+        a.apply_services(self._services())
+        gmf.auto_engine_stats = lambda: {"ok": True, "pkts_out": 40,
+                                         "pkts_in": 30, "triggered": 9,
+                                         "workers": 2,
+                                         "out_trees": [{
+                                             "tree": S1.split("-|")[0],
+                                             "fired": 7}],
+                                         "in_trees": []}
+        st = a.stats()
+        by_strategy = {v["strategy"]: v for v in st.values()}
+        self.assertEqual(by_strategy[S1]["stats"]["triggered"], 7)
+        self.assertEqual(by_strategy[S2]["stats"]["triggered"], 0)
+
+    def test_new_engine_process_resets_flow_counters(self):
+        """Счётчики копятся в пределах одного процесса: новый pid —
+        с нуля, живой («reloaded») — не обнуляется."""
+        gmf, fwf = FakeProfilesGM(), FakeSpanFW()
+        a = ap.Applier(geneva=gmf, fw=fwf, workers=2)
+        a.apply_services(self._services())
+        name = a.profiles[0].name
+        gmf.flows = {"ok": True, "flows": [
+            {"profile": name, "proto": "tcp", "client": "192.168.1.10",
+             "cport": "40000", "server": "93.184.216.1", "sport": "443",
+             "out": {"n": 2}, "in": {"n": 1}}]}
+        self.assertEqual(a.stats()[name]["stats"]["pkts_out"], 2)
+        # тот же процесс, списки обновились — счётчики продолжают копиться
+        gmf.auto_engine_apply = (lambda profiles, workers:
+                                 {"ok": True, "pid": 9001,
+                                  "action": "reloaded"})
+        a.apply_services(self._services())
+        gmf.flows["flows"][0]["out"]["n"] = 4
+        self.assertEqual(a.stats()[name]["stats"]["pkts_out"], 4)
+        # процесс перезапущен — накопительное не задаивает пакеты
+        # прошлого pid: счётчик потока в новом процессе снова «первый»
+        gmf.auto_engine_apply = (lambda profiles, workers:
+                                 {"ok": True, "pid": 9002,
+                                  "action": "started"})
+        a.apply_services(self._services())
+        self.assertEqual(a.stats()[name]["stats"]["pkts_out"], 4)
+
+    def test_departed_profile_counters_cleaned_on_reloaded(self):
+        """Профиль ушёл из плана на живом процессе — его накопительные
+        счётчики не копятся в памяти до перезапуска: ``_pkts`` чистится
+        тем же циклом, что и ``_stats``."""
+        gmf, fwf = FakeProfilesGM(), FakeSpanFW()
+        a = ap.Applier(geneva=gmf, fw=fwf, workers=2)
+        a.apply_services(self._services())
+        gmf.flows = {"ok": True, "flows": [
+            {"profile": a.profiles[0].name, "out": {"n": 2},
+             "in": {"n": 1}}]}
+        a.stats()
+        departed = a.profiles[1].name
+        # живой процесс, но в плане остался только первый профиль
+        gmf.auto_engine_apply = (lambda profiles, workers:
+                                 {"ok": True, "pid": 9001,
+                                  "action": "reloaded"})
+        a.apply_services([self._services()[0]])
+        self.assertNotIn(departed, a._pkts)
+        self.assertNotIn(departed, a._stats)
+        self.assertIn(a.profiles[0].name, a._pkts)
+
+    def test_engine_garbage_numbers_do_not_break_stats(self):
+        """Движок — внешний процесс: мусорное ``n``/``fired`` в его
+        ответе трактуется как ноль, телеметрия не падает."""
+        gmf, fwf = FakeProfilesGM(), FakeSpanFW()
+        a = ap.Applier(geneva=gmf, fw=fwf, workers=2)
+        a.apply_services(self._services())
+        name = a.profiles[0].name
+        gmf.flows = {"ok": True, "flows": [
+            {"profile": name, "out": {"n": "мусор"}, "in": {"n": None}},
+            {"profile": name, "out": {"n": 3}, "in": {"n": 1}}]}
+        gmf.auto_engine_stats = lambda: {
+            "ok": True, "workers": 2,
+            "out_trees": [{"tree": S1.split("-|")[0], "fired": "x"}],
+            "in_trees": []}
+        st = a.stats()[name]["stats"]
+        self.assertEqual((st["pkts_out"], st["pkts_in"]), (3, 1))
+        self.assertEqual(st["flows"], 2)
+        self.assertEqual(st["triggered"], 0)
 
     def test_clear_stops_the_process(self):
         gmf, fwf = FakeProfilesGM(), FakeSpanFW()

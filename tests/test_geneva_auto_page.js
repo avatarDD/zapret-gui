@@ -26,6 +26,7 @@ const WEB = path.join(__dirname, '..', 'web', 'js');
 
 function makeElement(id) {
     const handlers = {};
+    const classes = new Set();
     return {
         id, innerHTML: '', textContent: '', style: {}, dataset: {},
         checked: false, value: '',
@@ -34,7 +35,17 @@ function makeElement(id) {
         querySelectorAll() { return []; },
         closest() { return null; },
         focus() {}, setSelectionRange() {},
-        classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+        // настоящий Set вместо no-op: _searchParams читает
+        // classList.contains('hidden') у строки zapret2
+        classList: {
+            add(name) { classes.add(name); },
+            remove(name) { classes.delete(name); },
+            toggle(name, force) {
+                const on = force === undefined ? !classes.has(name) : !!force;
+                if (on) classes.add(name); else classes.delete(name);
+            },
+            contains(name) { return classes.has(name); },
+        },
     };
 }
 
@@ -59,9 +70,9 @@ const AUTO_ON = {
 };
 
 function makeSandbox({ auto, found, lists, suggest, lang = 'ru',
-                       confirm = true, enableFails = true }) {
+                       confirm = true, enableFails = true, status, nat }) {
     const elements = new Map();
-    const calls = { get: [], post: [], confirm: 0 };
+    const calls = { get: [], post: [], confirm: 0, toast: [] };
     const document = {
         hidden: false,
         getElementById(id) {
@@ -90,7 +101,11 @@ function makeSandbox({ auto, found, lists, suggest, lang = 'ru',
                 if (url.startsWith('/api/geneva/auto')) return Promise.resolve(auto);
                 if (url === '/api/geneva/found') return Promise.resolve(found || { ok: true, items: [] });
                 if (url === '/api/geneva/status') {
-                    return Promise.resolve({ ok: true, detect: {}, engine: {}, search: {} });
+                    return Promise.resolve(status ||
+                        { ok: true, detect: {}, engine: {}, search: {} });
+                }
+                if (url === '/api/geneva/nat-offload') {
+                    return Promise.resolve(nat || { supported: false });
                 }
                 return Promise.resolve({ ok: true });
             },
@@ -104,7 +119,8 @@ function makeSandbox({ auto, found, lists, suggest, lang = 'ru',
                 return Promise.resolve({ ok: true });
             },
         },
-        Toast: { success() {}, error() {}, info() {}, warning() {} },
+        Toast: { success() {}, error() {}, info() {},
+                 warning(msg) { calls.toast.push(msg); } },
         Confirm: { show: () => { calls.confirm++; return Promise.resolve(confirm); } },
         // Выбор версии релиза (components/setup_ui.js) в песочницу не
         // грузим: страница зовёт его на верхнем уровне, а тестировать
@@ -497,6 +513,26 @@ test('«Авто» с пустым полем групп сохраняет то
     assert.strictEqual('max_groups' in posts[0][1], false);
 });
 
+test('галка «Кулдаун повторного подбора» включена и уезжает на сервер', async () => {
+    // issue #501: включена по умолчанию (checked в шаблоне), состояние
+    // приходит с сервера и уезжает кнопкой «Сохранить»
+    const env = makeSandbox({ auto: AUTO_ON });
+    const root = await renderAuto(env);
+    assert.match(root.innerHTML, /id="gv-auto-cooldown" checked/);
+    // сервер выключил кулдаун — галка отразила это
+    const off = makeSandbox({ auto: Object.assign({}, AUTO_ON,
+        { retry_cooldown: false }) });
+    const root2 = await renderAuto(off);
+    assert.strictEqual(off.elements.get('gv-auto-cooldown').checked, false);
+    // пользователь вернул галку — уехала на сервер
+    off.elements.get('gv-auto-cooldown').checked = true;
+    const btn = { dataset: { action: 'auto-settings' } };
+    await root2.handlers.click[0]({ target: { closest: () => btn } });
+    const body = off.calls.post
+        .filter(p => p[0] === '/api/geneva/auto/settings').pop()[1];
+    assert.strictEqual(body.retry_cooldown, true);
+});
+
 test('заполненные поля сохраняются как есть', async () => {
     const auto = Object.assign({}, AUTO_ON,
         { workers: 5, max_groups: 3, help_tunnels: true });
@@ -528,4 +564,84 @@ test('повторная отрисовка заново заполняет по
     await renderAuto(env);
     assert.strictEqual(String(w.value), '5');
     assert.strictEqual(String(g.value), '3');
+});
+
+test('ускорение NAT включено: яркая причина прямо на карточке', async () => {
+    // Старые пользователи видят возможную причину ненахождения
+    // стратегий без открытия подтверждения: включённое ускорение —
+    // предупреждение прямо под галкой.
+    const env = makeSandbox({
+        auto: AUTO_ON,
+        nat: { supported: true, enabled: true, software: true },
+    });
+    await renderAuto(env);
+    assert.strictEqual(env.elements.get('gv-nat-warn').hidden, false);
+    const env2 = makeSandbox({
+        auto: AUTO_ON,
+        nat: { supported: true, enabled: false },
+    });
+    await renderAuto(env2);
+    assert.strictEqual(env2.elements.get('gv-nat-warn').hidden, true);
+});
+
+test('методы zapret2: галка включена по умолчанию', async () => {
+    const env = makeSandbox({
+        auto: AUTO_ON,
+        status: { ok: true, detect: { ext: true }, engine: {}, search: {} },
+    });
+    const container = makeElement('root');
+    await env.page.render(container, { sections: ['search'] });
+    assert.match(container.innerHTML, /id="gv-zapret2" checked/);
+    assert.match(container.innerHTML, /gv-zapret2-warn/);
+});
+
+test('методы zapret2 сняли: toast и яркая подсказка на странице', async () => {
+    const env = makeSandbox({
+        auto: AUTO_ON,
+        status: { ok: true, detect: { ext: true }, engine: {}, search: {} },
+    });
+    const container = makeElement('root');
+    await env.page.render(container, { sections: ['search'] });
+    const z2 = env.elements.get('gv-zapret2');
+    z2.checked = false;
+    z2.handlers.change[0]({ target: { checked: false } });
+    assert.ok(env.calls.toast.some(t => /подбираться хуже/.test(t)),
+        'toast о деградации подбора');
+    assert.strictEqual(env.elements.get('gv-zapret2-warn').hidden, false);
+    // вернули галку — предупреждение ушло, нового toast нет
+    const seen = env.calls.toast.filter(t => /подбираться хуже/.test(t)).length;
+    z2.checked = true;
+    z2.handlers.change[0]({ target: { checked: true } });
+    assert.strictEqual(env.elements.get('gv-zapret2-warn').hidden, true);
+    assert.strictEqual(
+        env.calls.toast.filter(t => /подбираться хуже/.test(t)).length, seen);
+});
+
+test('методы zapret2 скрыты (geneva_c 1.x): подбор шлёт явное false', async () => {
+    // серверное умолчание zapret2 теперь True — если скрытая строка
+    // промолчит, сервер сделает вид, что пользователь просил методы
+    // zapret2, и напишет предупреждение ни о чём
+    const mk = async (detect) => {
+        const env = makeSandbox({
+            auto: AUTO_ON,
+            status: { ok: true, detect, engine: {}, search: {} },
+        });
+        const container = makeElement('root');
+        await env.page.render(container, { sections: ['search'] });
+        // в живом DOM галка отмечена атрибутом checked прямо в шаблоне;
+        // песочница не парсит разметку — отмечаем руками, как живой DOM
+        env.sandbox.document.getElementById('gv-zapret2').checked = true;
+        env.sandbox.document.getElementById('gv-host').value =
+            'blocked.example';
+        env.sandbox.document.getElementById('gv-btn-search')
+            .handlers.click[0]();
+        await new Promise(r => setImmediate(r));
+        const call = env.calls.post.filter(c => c[0] === '/api/geneva/search/start').pop();
+        assert.ok(call, 'подбор запущен');
+        return call[1];
+    };
+    assert.strictEqual((await mk({ ext: true })).zapret2, true,
+        'строка видима (geneva_c 2.0) — галка включена по умолчанию');
+    assert.strictEqual((await mk({})).zapret2, false,
+        'строка скрыта (geneva_c 1.x) — явное false вместо умолчания');
 });

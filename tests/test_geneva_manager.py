@@ -543,18 +543,29 @@ class TestExtStrategies(_StubCase):
             self.fake, "tls_alert.bin"), run)
         self.assertIn("z2_tls_clienthello_vk_com:@", run)
 
-    def _search_args(self):
+    def _search_args(self, extra=None):
         with mock.patch("core.bypass_engine.pause_for_search",
                         return_value=""):
-            res = self.mgr.start_search({"host": "blocked.example",
-                                         "population": 4, "generations": 1})
+            res = self.mgr.start_search(dict(
+                {"host": "blocked.example", "population": 4,
+                 "generations": 1}, **(extra or {})))
             self.assertTrue(res["ok"], res)
             wait_for(lambda: not self.mgr.job_running(), 15)
         return [c for c in self.calls() if c.startswith("evolve ")][-1]
 
     def test_search_without_xgen_has_no_ext(self):
-        # geneva_c 2.0.0: подбор только скрещивает x-действия — как раньше
-        self.assertTrue(self._search_args().startswith("evolve --probe "))
+        # geneva_c 2.0.0 без ext_xgen: методы zapret2 сняли галкой —
+        # подбор без --ext, как раньше
+        self.assertTrue(self._search_args({"zapret2": False})
+                        .startswith("evolve --probe "))
+
+    def test_search_default_seeds_zapret2_without_xgen(self):
+        # умолчание (issue #501): методы zapret2 включены — evolve
+        # скрещивает готовые x-действия из начальной популяции даже
+        # без ext_xgen (генератор новых x-действий не нужен)
+        args = self._search_args()
+        self.assertTrue(args.startswith("evolve --ext "), args)
+        self.assertIn("--load-from ", args)
 
     def test_search_with_xgen_runs_with_ext_and_fakes(self):
         with mock.patch.dict(os.environ, {"GENEVA_STUB_XGEN": "1"}):
