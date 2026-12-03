@@ -24,11 +24,14 @@
 любой машине без LM Studio и зелен там, где сломан цикл.
 """
 
+import io
+import json
 import os
 import shutil
 import tempfile
 import time
 import unittest
+import urllib.error
 
 from core import agent_runner
 from core import llm_client
@@ -436,6 +439,72 @@ class TestClientHelpers(unittest.TestCase):
         calls = llm_client._tool_calls_of(message)
         self.assertTrue(calls[0]["error"])
         self.assertEqual(calls[0]["arguments_raw"], "{сломано")
+
+
+class _FakeOpener:
+    """Возвращает заготовленное тело или бросает HTTPError."""
+
+    def __init__(self, body: bytes, http_error=None):
+        self.body = body
+        self.http_error = http_error
+
+    def open(self, req, timeout=0):
+        if self.http_error is not None:
+            raise self.http_error
+        return io.BytesIO(self.body)
+
+
+def _client_with(body: bytes = b"", http_error=None) -> llm_client.LLMClient:
+    client = llm_client.LLMClient("http://127.0.0.1:1234/v1")
+    client._opener = _FakeOpener(body, http_error)
+    return client
+
+
+class TestServerGarbage(unittest.TestCase):
+    """Сервер модели за шлюзом отвечает чем попало — агент не должен
+    падать AttributeError'ом, а должен показать причину (issue из роутера:
+    «AttributeError: 'str' object has no attribute 'get»)."""
+
+    def test_error_body_with_string_error_is_shown(self):
+        # LiteLLM и другие шлюзы шлют {"error": "текст"} вместо
+        # {"error": {"message": …}} — раньше это роняло сам обработчик
+        # ошибки, и человек видел AttributeError вместо причины
+        err = urllib.error.HTTPError("http://x/v1/chat/completions", 500,
+                                     "Server Error", {},
+                                     io.BytesIO(b'{"error": "model not loaded"}'))
+        client = _client_with(http_error=err)
+        with self.assertRaises(llm_client.LLMError) as caught:
+            client.chat([{"role": "user", "content": "hi"}], model="m")
+        self.assertIn("model not loaded", str(caught.exception))
+
+    def test_non_object_success_body_is_reported(self):
+        # прокси/шлюз может ответить и 200 OK с JSON-строкой в теле
+        client = _client_with(json.dumps("upstream connect error").encode())
+        with self.assertRaises(llm_client.LLMError) as caught:
+            client.models()
+        self.assertIn("не JSON-объектом", str(caught.exception))
+        self.assertIn("upstream connect error", str(caught.exception))
+
+    def test_choice_as_string_is_reported_not_crashed(self):
+        body = json.dumps({"choices": ["choice"]}).encode()
+        client = _client_with(body)
+        with self.assertRaises(llm_client.LLMError) as caught:
+            client.chat([{"role": "user", "content": "hi"}], model="m")
+        self.assertIn("choice не объектом", str(caught.exception))
+
+    def test_usage_as_string_becomes_empty(self):
+        # счётчик токенов — не повод ронять прогон
+        body = json.dumps({"choices": [{"message": {"role": "assistant",
+                                                    "content": "ok"}}],
+                           "usage": "n/a"}).encode()
+        client = _client_with(body)
+        answer = client.chat([{"role": "user", "content": "hi"}], model="m")
+        self.assertEqual(answer["usage"], {})
+        self.assertEqual(answer["text"], "ok")
+
+    def test_tool_calls_with_string_function_are_skipped(self):
+        message = {"tool_calls": [{"id": "c1", "function": "system_status"}]}
+        self.assertEqual(llm_client._tool_calls_of(message), [])
 
 
 if __name__ == "__main__":

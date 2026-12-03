@@ -151,15 +151,20 @@ class LLMClient:
         if not isinstance(choices, list) or not choices:
             raise LLMError("сервер вернул ответ без choices: %s"
                            % _short(payload))
-        message = (choices[0] or {}).get("message")
+        choice = choices[0]
+        if not isinstance(choice, dict):
+            raise LLMError("сервер вернул choice не объектом: %s"
+                           % _short(choice))
+        message = choice.get("message")
         if not isinstance(message, dict):
             raise LLMError("сервер вернул choice без message: %s"
-                           % _short(choices[0]))
+                           % _short(choice))
+        usage = payload.get("usage")
         return {
             "text": _text_of(message),
             "tool_calls": _tool_calls_of(message),
-            "finish_reason": (choices[0] or {}).get("finish_reason", ""),
-            "usage": payload.get("usage") or {},
+            "finish_reason": choice.get("finish_reason", ""),
+            "usage": usage if isinstance(usage, dict) else {},
             "raw": message,
         }
 
@@ -198,10 +203,17 @@ class LLMClient:
             raise LLMError("%s: ошибка соединения: %s" % (url, e))
 
         try:
-            return json.loads(raw.decode("utf-8", "replace") or "{}")
+            payload = json.loads(raw.decode("utf-8", "replace") or "{}")
         except ValueError as e:
             raise LLMError("%s ответил не JSON'ом (%s): %s"
                            % (url, e, _short(raw[:200])))
+        if not isinstance(payload, dict):
+            # Шлюз перед сервером модели случается отвечает строкой или
+            # списком — это не ответ Chat Completions, но раньше такой
+            # ответ доходил до payload.get() и ронял агента AttributeError.
+            raise LLMError("%s ответил не JSON-объектом: %s"
+                           % (url, _short(payload)))
+        return payload
 
 
 # ───────────────────────────── частности ────────────────────────────
@@ -215,9 +227,18 @@ def _http_error(url: str, error) -> str:
     detail = ""
     try:
         parsed = json.loads(body or "{}")
-        detail = str((parsed.get("error") or {}).get("message")
-                     or parsed.get("error") or "")
     except ValueError:
+        parsed = None
+    # Шлюзы шлют и {"error": {"message": …}}, и просто {"error": "текст"},
+    # и вовсе не-JSON. Раньше строка вместо словаря роняла сам ОБРАБОТЧИК
+    # ошибки AttributeError'ом, и человек вместо причины видел её.
+    if isinstance(parsed, dict):
+        err = parsed.get("error")
+        if isinstance(err, dict):
+            detail = str(err.get("message") or err or "")
+        else:
+            detail = str(err or "")
+    if not detail:
         detail = body[:200]
     hint = ""
     if error.code == 404:
@@ -261,7 +282,10 @@ def _tool_calls_of(message: dict) -> list:
     for index, item in enumerate(calls):
         if not isinstance(item, dict):
             continue
-        function = item.get("function") or {}
+        function = item.get("function")
+        if not isinstance(function, dict):
+            # function строкой или ещё чем — вызов не разобрать
+            continue
         name = str(function.get("name") or "").strip()
         if not name:
             continue
