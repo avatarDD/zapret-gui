@@ -241,6 +241,7 @@ class GenevaAutoManager:
         self._detector_error = ""
         self._detector_retry = 0.0       # раньше этого времени не перезапускаем
         self._nflog_noted = False        # «нет NFLOG» в журнал — один раз
+        self._known_seeded = False       # набор из поставки — раз на процесс
 
     # ── зависимости ──
 
@@ -632,6 +633,9 @@ class GenevaAutoManager:
         # галка кулдауна действует и после перезагрузки: книга создаётся
         # заново в load(), умолчание там — включён
         self.book.cooldown = self.settings()["retry_cooldown"]
+        # набор из поставки — до первого круга подбора, чтобы он сразу
+        # попал в круг проверенных
+        self._seed_known()
         obs = self.observer()
         obs.set_exclude(_addresses(self.settings()["exclude"]))
         obs.help_tunnels = self.settings()["help_tunnels"]
@@ -2034,6 +2038,7 @@ class GenevaAutoManager:
                                      default="") or "")
         items = ga.found_strategies(self.services_snapshot(),
                                     db.get("items") or [], working)
+        self._seed_known()
         have = {r["strategy"] for r in items}
         for imp in self.imports().load():
             if imp["strategy"] in have:
@@ -2199,6 +2204,30 @@ class GenevaAutoManager:
         path = os.path.join(os.path.dirname(self._path_or_default()),
                             "auto", "imported.json")
         return ImportStore(path, clock=self._clock)
+
+    def _seed_known(self) -> None:
+        """Набор известных стратегий из поставки — один раз за жизнь
+        инсталляции (маркер рядом с imported.json): как будто человек
+        нажал «Импорт» с файлом из коробки. Подбор сам проверит их на
+        живом трафике сервисов; напрямую ничего не включается."""
+        if self._known_seeded:
+            return
+        self._known_seeded = True
+        from core.geneva_share import seed_known
+        marker = os.path.join(os.path.dirname(self._path_or_default()),
+                              "auto", "known-seeded.json")
+        try:
+            res = seed_known(self.imports(), marker, clock=self._clock)
+        except Exception as e:                       # noqa: BLE001 — граница
+            log.debug("geneva-auto: набор из поставки: %s" % e,
+                      source="geneva")
+            return
+        if res.get("done"):
+            self.note("влит набор известных стратегий из поставки: "
+                      "принято %d, новых %d"
+                      % (res["accepted"], res["added"]),
+                      en="bundled strategies imported: %d accepted, "
+                         "%d new" % (res["accepted"], res["added"]))
 
     def export_found(self) -> dict:
         from core.geneva_share import build_export

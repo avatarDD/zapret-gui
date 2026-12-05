@@ -117,6 +117,90 @@ class TestVersion2(unittest.TestCase):
         self.assertEqual(rows, [{"strategy": TCP, "services": []}])
 
 
+class TestSeedKnown(unittest.TestCase):
+    """Набор известных стратегий из поставки: вливается один раз,
+    удалённое человеком не возвращается."""
+
+    def setUp(self):
+        self._orig = sh.KNOWN_FILE
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.dir = self._dir.name
+
+    def tearDown(self):
+        sh.KNOWN_FILE = self._orig
+
+    def _known(self, items):
+        path = os.path.join(self.dir, "known.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"format": sh.FORMAT, "version": 2,
+                       "items": items}, f, ensure_ascii=False, indent=1)
+        sh.KNOWN_FILE = path
+        return path
+
+    def _store(self):
+        return sh.ImportStore(os.path.join(self.dir, "auto",
+                                           "imported.json"),
+                               clock=lambda: 7.0)
+
+    def _marker(self):
+        return os.path.join(self.dir, "auto", "known-seeded.json")
+
+    def test_seeds_once_and_marks(self):
+        self._known([{"strategy": TCP, "services": ["a.ru"]},
+                     {"strategy": UDP}])
+        res = sh.seed_known(self._store(), self._marker())
+        self.assertTrue(res["done"])
+        self.assertEqual(res["added"], 2)
+        self.assertEqual(len(self._store().load()), 2)
+        with open(self._marker(), encoding="utf-8") as f:
+            marker = json.load(f)
+        self.assertEqual(marker["v"], sh.KNOWN_SEED_VERSION)
+        # второй запуск — ничего не вливает и не ломает список
+        self.assertEqual(sh.seed_known(self._store(), self._marker()),
+                         {"done": False})
+        self.assertEqual(len(self._store().load()), 2)
+
+    def test_user_removal_survives(self):
+        self._known([{"strategy": TCP}, {"strategy": UDP}])
+        sh.seed_known(self._store(), self._marker())
+        st = self._store()
+        self.assertTrue(st.remove(TCP))
+        self.assertEqual(sh.seed_known(st, self._marker()), {"done": False})
+        self.assertEqual([i["strategy"] for i in st.load()], [UDP])
+
+    def test_missing_file_leaves_no_marker(self):
+        sh.KNOWN_FILE = os.path.join(self.dir, "нет-такого.json")
+        res = sh.seed_known(self._store(), self._marker())
+        self.assertFalse(res["done"])
+        self.assertFalse(os.path.exists(self._marker()))
+        # файл приехал — вливается
+        self._known([{"strategy": TCP}])
+        self.assertTrue(sh.seed_known(self._store(), self._marker())["done"])
+
+    def test_broken_file_leaves_no_marker(self):
+        path = os.path.join(self.dir, "broken.json")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('{"format": "%s", "items": "не список"}' % sh.FORMAT)
+        sh.KNOWN_FILE = path
+        res = sh.seed_known(self._store(), self._marker())
+        self.assertFalse(res["done"])
+        self.assertFalse(os.path.exists(self._marker()))
+        self.assertEqual(self._store().load(), [])
+
+    def test_bundled_file_is_valid(self):
+        """Сторож содержимого поставки: файл из коробки проходит
+        парсер целиком и содержит стратегии обоих миров (обычные и
+        x-стратегии geneva_c 2.0)."""
+        rows, errors = sh.parse_import(open(sh.KNOWN_FILE,
+                                            encoding="utf-8").read())
+        self.assertEqual(errors, [])
+        self.assertGreaterEqual(len(rows), 60)
+        self.assertTrue(any(r.get("ext") for r in rows))
+        self.assertTrue(any(not r.get("ext") for r in rows))
+        self.assertTrue(all(r["services"] is not None for r in rows))
+
+
 class TestStore(unittest.TestCase):
 
     def test_add_merge_remove(self):

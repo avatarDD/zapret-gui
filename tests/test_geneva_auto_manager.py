@@ -177,6 +177,47 @@ class _Base(unittest.TestCase):
             clock=lambda: self.clock[0], path=self.path)
 
 
+class TestSeedsBundled(_Base):
+    """Набор известных стратегий из поставки: found() вливает его в
+    imported.json один раз за жизнь инсталляции, и он сразу в круге
+    проверенных подбора."""
+
+    def setUp(self):
+        super().setUp()
+        from core import geneva_share as share
+        self.share = share
+        self._orig_known = share.KNOWN_FILE
+        known = os.path.join(self.tmp, "known.json")
+        with open(known, "w", encoding="utf-8") as f:
+            json.dump({"format": share.FORMAT, "version": 2,
+                       "items": [{"strategy": STRAT,
+                                  "services": ["youtube.com"]}]}, f)
+        share.KNOWN_FILE = known
+        self.addCleanup(setattr, share, "KNOWN_FILE", self._orig_known)
+        # found() читает базу оценок движка — мок должен отвечать словарём
+        self.gm.db_top.return_value = {"items": []}
+
+    def test_found_seeds_once(self):
+        m = self.manager()
+        seeded = [r for r in m.found()["items"] if r.get("imported")]
+        self.assertEqual(len(seeded), 1)
+        self.assertEqual(seeded[0]["strategy"], STRAT)
+        self.assertEqual(seeded[0]["services"][0]["name"], "youtube.com")
+        self.assertTrue(os.path.exists(os.path.join(
+            self.tmp, "auto", "known-seeded.json")))
+        # повторный вызов — и новый менеджер того же state — не дублируют
+        self.assertEqual(len([r for r in m.found()["items"]
+                              if r.get("imported")]), 1)
+        m2 = self.manager()
+        self.assertEqual(len([r for r in m2.found()["items"]
+                              if r.get("imported")]), 1)
+
+    def test_proven_includes_bundled(self):
+        m = self.manager()
+        m._seed_known()
+        self.assertIn(STRAT, m._proven())
+
+
 class TestScenario(_Base):
 
     def test_blocked_resolver_end_to_end(self):
