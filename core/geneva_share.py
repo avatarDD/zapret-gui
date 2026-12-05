@@ -221,3 +221,60 @@ class ImportStore:
                 return False
             self._save(keep)
             return True
+
+
+# ── поставляемый набор известных стратегий ────────────────────────────
+#
+# catalogs/geneva/known-strategies.json — рабочие стратегии geneva,
+# собранные из реальных сетей (экспорт страницы «Стратегии», формат
+# тот же, что и у обмена между людьми). Вливается один раз за жизнь
+# инсталляции как обычный импорт: подбор «Авто» проверит их на живом
+# трафике сервисов, напрямую ничего не включается.
+
+KNOWN_FILE = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "catalogs", "geneva",
+    "known-strategies.json")
+
+# Маркер вливаемой версии. Поднять — значит раздать обновлённый набор
+# всем, в том числе тем, кто удалял стратегии руками (воскрешения
+# возможны) — решение релиза, а не тихая правка файла.
+KNOWN_SEED_VERSION = 1
+
+
+def seed_known(store: "ImportStore", marker_path: str,
+               clock=time.time) -> dict:
+    """Влить набор из поставки один раз (маркер рядом с ``imported.json``).
+
+    Пока маркера нет — читаем ``KNOWN_FILE``, строки проходят тот же
+    ``parse_import``, добавление — ``store.add`` (дубликаты не страшны).
+    Удалённые человеком стратегии сами не возвращаются: маркер ставится
+    при первом вливании и не снимается. Файла в поставке нет (обновление
+    приехало не целиком) или он не разобрался — уходим БЕЗ маркера:
+    следующий запуск с целым файлом вольёт.
+    """
+    try:
+        with open(marker_path, "r", encoding="utf-8") as f:
+            json.load(f)
+        return {"done": False}                          # уже вливали
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(KNOWN_FILE, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return {"done": False, "missing": True}
+    rows, errors = parse_import(text)
+    if not rows:
+        from core.log_buffer import log
+        log.debug("geneva-share: набор из поставки не разобрался: %s"
+                  % "; ".join(errors[:3]), source="geneva")
+        return {"done": False, "errors": errors}
+    res = store.add(rows)
+    os.makedirs(os.path.dirname(marker_path) or ".", exist_ok=True)
+    tmp = marker_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"v": KNOWN_SEED_VERSION, "at": clock()}, f,
+                  ensure_ascii=False, indent=1)
+    os.replace(tmp, marker_path)
+    return {"done": True, "accepted": len(rows), "added": res["added"],
+            "total": res["total"], "errors": errors}
