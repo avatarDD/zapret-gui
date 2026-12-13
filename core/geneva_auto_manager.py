@@ -74,6 +74,12 @@ MAX_SEARCHES = 4                # подборов рядом (GenevaArgv.MaxSea
 PHASES = ("off", "starting", "watching", "confirming", "searching",
           "suspended", "error")
 
+# Вливание набора из поставки сериализуется по процессу ЦЕЛИКОМ: маркер
+# рядом с imported.json один на установку, и два экземпляра менеджера
+# в одном процессе не должны залить набор дважды (лок per-instance это
+# не гарантирует — см. ревью stage 0, M1).
+_SEED_LOCK = threading.Lock()
+
 
 def state_path() -> str:
     from core.geneva_manager import state_dir
@@ -2206,28 +2212,31 @@ class GenevaAutoManager:
         return ImportStore(path, clock=self._clock)
 
     def _seed_known(self) -> None:
-        """Набор известных стратегий из поставки — один раз за жизнь
-        инсталляции (маркер рядом с imported.json): как будто человек
-        нажал «Импорт» с файлом из коробки. Подбор сам проверит их на
-        живом трафике сервисов; напрямую ничего не включается."""
+        """Набор известных стратегий из поставки — один раз за версию
+        набора (маркер рядом с imported.json): как будто человек нажал
+        «Импорт» с файлом из коробки. Подбор сам проверит их на живом
+        трафике сервисов; напрямую ничего не включается."""
         if self._known_seeded:
             return
-        self._known_seeded = True
-        from core.geneva_share import seed_known
-        marker = os.path.join(os.path.dirname(self._path_or_default()),
-                              "auto", "known-seeded.json")
-        try:
-            res = seed_known(self.imports(), marker, clock=self._clock)
-        except Exception as e:                       # noqa: BLE001 — граница
-            log.debug("geneva-auto: набор из поставки: %s" % e,
-                      source="geneva")
-            return
-        if res.get("done"):
-            self.note("влит набор известных стратегий из поставки: "
-                      "принято %d, новых %d"
-                      % (res["accepted"], res["added"]),
-                      en="bundled strategies imported: %d accepted, "
-                         "%d new" % (res["accepted"], res["added"]))
+        with _SEED_LOCK:
+            if self._known_seeded:
+                return
+            self._known_seeded = True
+            from core.geneva_share import seed_known
+            marker = os.path.join(os.path.dirname(self._path_or_default()),
+                                  "auto", "known-seeded.json")
+            try:
+                res = seed_known(self.imports(), marker, clock=self._clock)
+            except Exception as e:                       # noqa: BLE001 — граница
+                log.debug("geneva-auto: набор из поставки: %s" % e,
+                          source="geneva")
+                return
+            if res.get("done"):
+                self.note("влит набор известных стратегий из поставки: "
+                          "принято %d, новых %d"
+                          % (res["accepted"], res["added"]),
+                          en="bundled strategies imported: %d accepted, "
+                             "%d new" % (res["accepted"], res["added"]))
 
     def export_found(self) -> dict:
         from core.geneva_share import build_export
