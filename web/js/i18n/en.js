@@ -103,7 +103,7 @@ const i18n_en = {
     "geneva.auto.reset_tip": "Forget what is known about the service: its bypass goes, watching starts over",
     "geneva.auto.delete": "Delete",
     "geneva.auto.delete_title": "Delete the service?",
-    "geneva.auto.delete_text": "“{name}” leaves the book for good: bypass, marks and history all go.",
+    "geneva.auto.delete_text": "“{name}” leaves the book: bypass, marks and history are lost. If traffic to it continues, the service will reappear; to exclude it for good, use “Do not search”.",
     "geneva.auto.delete_done": "Service deleted",
     "geneva.auto.purge": "Purge crooked",
     "geneva.auto.purge_tip": "Truncated domain rows — leftovers of a cut SNI before the #503 fix (“ .googl”, “ .githu”, “ .goog”). Pinned and important ones stay.",
