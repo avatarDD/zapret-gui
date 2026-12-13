@@ -118,8 +118,9 @@ class TestVersion2(unittest.TestCase):
 
 
 class TestSeedKnown(unittest.TestCase):
-    """Набор известных стратегий из поставки: вливается один раз,
-    удалённое человеком не возвращается."""
+    """Набор известных стратегий из поставки: вливается один раз за
+    версию; удалённое человеком не возвращается, пока версия набора
+    не поднимется."""
 
     def setUp(self):
         self._orig = sh.KNOWN_FILE
@@ -168,6 +169,48 @@ class TestSeedKnown(unittest.TestCase):
         self.assertTrue(st.remove(TCP))
         self.assertEqual(sh.seed_known(st, self._marker()), {"done": False})
         self.assertEqual([i["strategy"] for i in st.load()], [UDP])
+
+    def test_version_bump_resurrects_removals(self):
+        """Подъём версии набора вливает его заново (решение релиза):
+        удалённое человеком возвращается, маркер обновляется."""
+        self._known([{"strategy": TCP}, {"strategy": UDP}])
+        sh.seed_known(self._store(), self._marker())
+        st = self._store()
+        self.assertTrue(st.remove(TCP))
+        old = sh.KNOWN_SEED_VERSION
+        sh.KNOWN_SEED_VERSION = old + 1           # как после обновления
+        try:
+            res = sh.seed_known(st, self._marker())
+        finally:
+            sh.KNOWN_SEED_VERSION = old
+        self.assertTrue(res["done"])
+        self.assertIn(TCP, [i["strategy"] for i in st.load()])
+        with open(self._marker(), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["v"], old + 1)
+
+    def test_stale_marker_is_reseeded(self):
+        """Маркер со старой версией — ещё не «посеяно»: набор
+        вливается, маркер перезаписывается текущей версией."""
+        self._known([{"strategy": TCP}])
+        os.makedirs(os.path.dirname(self._marker()), exist_ok=True)
+        with open(self._marker(), "w", encoding="utf-8") as f:
+            json.dump({"v": sh.KNOWN_SEED_VERSION - 1, "at": 7.0}, f)
+        res = sh.seed_known(self._store(), self._marker())
+        self.assertTrue(res["done"])
+        with open(self._marker(), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["v"], sh.KNOWN_SEED_VERSION)
+
+    def test_newer_marker_is_reseeded(self):
+        """Маркер СВЕЖЕ кода (откат после обновления) — та же ветка:
+        любое расхождение версий вливает набор заново."""
+        self._known([{"strategy": TCP}])
+        os.makedirs(os.path.dirname(self._marker()), exist_ok=True)
+        with open(self._marker(), "w", encoding="utf-8") as f:
+            json.dump({"v": sh.KNOWN_SEED_VERSION + 1, "at": 7.0}, f)
+        res = sh.seed_known(self._store(), self._marker())
+        self.assertTrue(res["done"])
+        with open(self._marker(), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["v"], sh.KNOWN_SEED_VERSION)
 
     def test_missing_file_leaves_no_marker(self):
         sh.KNOWN_FILE = os.path.join(self.dir, "нет-такого.json")
