@@ -349,23 +349,34 @@ def _l7(payload: bytes, udp: bool = False) -> dict:
     return {}
 
 
-def tls_sni(payload: bytes) -> str:
-    """Имя из TLS ClientHello или ``""``.
+def _tls_sni_scan(payload: bytes):
+    """ ``(имя, обрезано)`` из TLS ClientHello.
 
     Разбираем ровно столько, сколько нужно: запись handshake →
     ClientHello → extension 0 (server_name) → первое имя типа 0.
     Любая неожиданность — пустая строка, а не исключение: сюда приезжают
     куски разрезанных пакетов, и падать на них нельзя.
+
+    ``обрезано`` — ClientHello начат (запись 0x16), но не влез в буфер:
+    запись handshake длиннее остатка либо server_name обрывается концом
+    буфера. Имя при этом НЕ отдаётся (огарок молча не режем — issue #503),
+    а сигнал нужен склейщику сегментов (:mod:`core.name_sniffer`): по нему
+    видно, что стоит ждать continuations, а не считать соединение безымянным.
     """
     try:
-        if len(payload) < 45 or payload[0] != 0x16:
-            return ""
+        if len(payload) < 5 or payload[0] != 0x16:
+            return "", False
         # TLSPlaintext: type(1) version(2) length(2)
-        pos = 5
-        if payload[pos] != 0x01:                # HandshakeType: client_hello
-            return ""
-        pos += 4                                # msg_type(1) + length(3)
-        pos += 2 + 32                           # version + random
+        rec_len = struct.unpack(">H", payload[3:5])[0]
+        if len(payload) < 9 or 5 + rec_len > len(payload):
+            return "", True                    # запись не влезла в буфер
+        if payload[5] != 0x01:                 # HandshakeType: client_hello
+            return "", False
+        hs_len = struct.unpack(">I", b"\x00" + payload[6:9])[0]
+        if 9 + hs_len > len(payload):
+            return "", True                    # тело ClientHello обрезано
+        pos = 9
+        pos += 2 + 32                          # version + random
         session_len = payload[pos]
         pos += 1 + session_len
         cipher_len = struct.unpack(">H", payload[pos:pos + 2])[0]
@@ -373,7 +384,7 @@ def tls_sni(payload: bytes) -> str:
         comp_len = payload[pos]
         pos += 1 + comp_len
         if pos + 2 > len(payload):
-            return ""
+            return "", False
         ext_total = struct.unpack(">H", payload[pos:pos + 2])[0]
         pos += 2
         end = min(len(payload), pos + ext_total)
@@ -386,12 +397,29 @@ def tls_sni(payload: bytes) -> str:
             # ServerNameList: length(2), затем [type(1) length(2) name]
             inner = payload[pos + 2:pos + ext_len]
             if len(inner) < 3 or inner[0] != 0x00:
-                return ""
+                return "", False
             name_len = struct.unpack(">H", inner[1:3])[0]
-            return inner[3:3 + name_len].decode("ascii", "replace")
+            if 3 + name_len > len(inner):
+                return "", True                # имя не влезло в буфер
+            return inner[3:3 + name_len].decode("ascii", "replace"), False
     except (IndexError, struct.error, ValueError):
-        return ""
-    return ""
+        return "", False
+    return "", False
+
+
+def tls_sni(payload: bytes) -> str:
+    """Имя из TLS ClientHello или ``""``.
+
+    Пустая строка — и «ClientHello нет», и «имя обрезалось концом
+    буфера»: огарок (issue #503) в карту имён не уезжает. Признак
+    обрезанности — отдельно: :func:`tls_sni_truncated`.
+    """
+    return _tls_sni_scan(payload)[0]
+
+
+def tls_sni_truncated(payload: bytes) -> bool:
+    """ClientHello начат, но не влез в буфер — continuations ещё придут."""
+    return _tls_sni_scan(payload)[1]
 
 
 def http_host(payload: bytes):
@@ -407,9 +435,13 @@ def http_host(payload: bytes):
     if first not in ("GET", "POST", "HEAD", "PUT", "DELETE", "OPTIONS",
                      "PATCH", "CONNECT", "TRACE"):
         return "", ""
-    for line in lines[1:]:
+    for i, line in enumerate(lines[1:], start=1):
         name, _, value = line.partition(":")
         if name.strip().lower() == "host":
+            if i == len(lines) - 1:
+                # Буфер обрывается на самой строке Host (нет завершающего
+                # \r\n): значение — возможный огарок, не отдаём (issue #503).
+                return "", first
             return value.strip()[:253], first
     return "", first
 

@@ -25,9 +25,9 @@ def ip6(nh, payload, src="2001:db8::10", dst="2a00:1450::1"):
     return hdr + payload
 
 
-def tcp(dport, data, sport=40000, opts=b""):
+def tcp(dport, data, sport=40000, opts=b"", seq=1):
     doff = (20 + len(opts)) // 4
-    return struct.pack("!HHIIBBHHH", sport, dport, 1, 0, doff << 4, 0x18,
+    return struct.pack("!HHIIBBHHH", sport, dport, seq, 0, doff << 4, 0x18,
                        65535, 0, 0) + opts + data
 
 
@@ -112,9 +112,16 @@ class TestFilter(unittest.TestCase):
         self.assertTrue(self.ok(ip6(6, tcp(443, self.hello))))
         self.assertTrue(self.ok(ip6(17, udp(53, 5353, b"x" * 20))))
 
+    def test_accepts_any_data_on_web_ports(self):
+        """Любые данные к 443/80 проходят: разрезанный ClientHello
+        приходит сегментами с разными первыми байтами (issue #503);
+        ядро длину пакета не видит, поэтому голый ACK тоже проходит —
+        отсеивает его Python."""
+        self.assertTrue(self.ok(ip4(6, tcp(443, b"\x17\x03\x03data"))))
+        self.assertTrue(self.ok(ip4(6, tcp(443, b""))))
+        self.assertTrue(self.ok(ip4(6, tcp(80, b"ab" * 100))))
+
     def test_drops_the_rest(self):
-        self.assertFalse(self.ok(ip4(6, tcp(443, b"\x17\x03\x03data"))))
-        self.assertFalse(self.ok(ip4(6, tcp(443, b""))))       # голый ACK
         self.assertFalse(self.ok(ip4(6, tcp(8443, self.hello))))
         self.assertFalse(self.ok(ip4(17, udp(5353, 53, b"query"))))
         self.assertFalse(self.ok(ip4(17, udp(443, 443, b"\xc0quic"))))
@@ -164,6 +171,72 @@ class TestParse(unittest.TestCase):
             self.assertEqual(ns.parse_packet(pkt), [], pkt[:30])
 
 
+class TestStreamReassembly(unittest.TestCase):
+    """Разрезанный ClientHello (issue #503): склейка по 4-кортежу."""
+
+    def setUp(self):
+        self.hello = build_client_hello("split.example.org")
+        self.seg1 = self.hello[:40]
+        self.seg2 = self.hello[40:]
+        from core.pcap_reader import tls_sni, tls_sni_truncated
+        self.assertEqual(tls_sni(self.seg1), "")       # обрезан — имени нет
+        self.assertTrue(tls_sni_truncated(self.seg1))
+
+    def _p(self, data, seq, sport=40000):
+        return ip4(6, tcp(443, data, sport=sport, seq=seq))
+
+    def test_glues_split_client_hello(self):
+        t = ns._StreamTable()
+        self.assertEqual(t.feed(self._p(self.seg1, 1), 0.0), [])
+        self.assertEqual(t.feed(self._p(self.seg2, 1 + len(self.seg1)), 0.1),
+                         [("93.184.216.34", "split.example.org")])
+        self.assertEqual(t._streams, {})
+
+    def test_retransmit_does_not_duplicate(self):
+        t = ns._StreamTable()
+        t.feed(self._p(self.seg1, 1), 0.0)
+        t.feed(self._p(self.seg1, 1), 0.01)           # ретрансляция — мимо
+        self.assertEqual(
+            t.feed(self._p(self.seg2, 1 + len(self.seg1)), 0.02),
+            [("93.184.216.34", "split.example.org")])
+
+    def test_ttl_kills_the_stream(self):
+        t = ns._StreamTable()
+        t.feed(self._p(self.seg1, 1), 0.0)
+        self.assertEqual(t.feed(self._p(self.seg2, 1 + len(self.seg1)),
+                                ns.STREAM_TTL + 1.0), [])
+        self.assertEqual(t._streams, {})
+
+    def test_broken_sequence_dies(self):
+        t = ns._StreamTable()
+        t.feed(self._p(self.seg1, 1), 0.0)
+        self.assertEqual(t.feed(self._p(self.seg2, 5000), 0.01), [])
+        self.assertEqual(t._streams, {})
+
+    def test_overlap_retransmit_keeps_frontier(self):
+        """Ретрансляция, нахлястающая за фронтом, его не откатывает
+        (issue #503): фронт 41; сегмент seq 30 ×20 Б → хвост 50;
+        продолжение с seq 50 достраивает имя."""
+        t = ns._StreamTable()
+        t.feed(self._p(self.seg1, 1), 0.0)                    # фронт 41
+        self.assertEqual(t.feed(self._p(self.hello[29:49], 30), 0.01), [])
+        self.assertEqual(
+            t.feed(self._p(self.hello[49:], 50), 0.02),
+            [("93.184.216.34", "split.example.org")])
+        self.assertEqual(t._streams, {})
+
+    def test_complete_hello_does_not_open_streams(self):
+        t = ns._StreamTable()
+        self.assertEqual(t.feed(self._p(self.hello, 1), 0.0), [])
+        self.assertEqual(t._streams, {})
+
+    def test_bounded_table(self):
+        t = ns._StreamTable()
+        for i in range(ns.MAX_STREAMS + 5):
+            t.feed(self._p(self.seg1, 1, sport=40000 + i), 0.0)
+        self.assertLessEqual(len(t._streams), ns.MAX_STREAMS)
+
+
 class FakeSock:
     def __init__(self, packets):
         self.packets = list(packets)
@@ -200,6 +273,24 @@ class TestSniffer(unittest.TestCase):
         s.stop("other")
         self.assertFalse(s.running)
         self.assertTrue(sock.closed)
+
+    def test_glued_split_hello_reaches_remember(self):
+        """Сквозной путь: сегменты разрезанного ClientHello из сокета
+        доходят до ``remember`` полным именем (issue #503)."""
+        got = []
+        hello = build_client_hello("split.example.org")
+        pkts = [ip4(6, tcp(443, hello[:40], seq=1)),
+                ip4(6, tcp(443, hello[40:], seq=1 + 40))]
+        sock = FakeSock(pkts)
+        s = ns.NameSniffer(remember=lambda p: (got.extend(p), len(p))[1],
+                           opener=lambda: sock)
+        self.assertTrue(s.start("auto"))
+        deadline = time.time() + 2
+        while s.stats["packets"] < 2 and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(got, [("93.184.216.34", "split.example.org")])
+        self.assertEqual(s.stats["names"], 1)
+        s.stop("auto")
 
     def test_no_rights_is_not_fatal(self):
         def opener():
