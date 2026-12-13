@@ -754,7 +754,9 @@ class Book:
         """Место новому сервису важности ``priority``: полная книга
         вытесняет наименее важный из тех, кого можно (сначала фоновые,
         затем давно не виденные), а пиры не занимают места, оставленные
-        сайтам (:data:`gal.RESERVED_PLACES`). ``False`` — места нет."""
+        сайтам (:data:`gal.RESERVED_PLACES`). Закреплённые сервисы
+        держат своё место — в жертвы не берутся, даже если стратегия
+        ещё не применена. ``False`` — места нет."""
         minor = priority >= gal.LOW
         minors = sum(1 for s in self._services.values() if s.peer)
         full = len(self._services) >= MAX_SERVICES
@@ -762,7 +764,8 @@ class Book:
         if not full and not minors_full:
             return True
         victims = [s for s in self._services.values()
-                   if _evictable(s) and s.priority >= priority
+                   if _evictable(s) and not s.pinned
+                   and s.priority >= priority
                    and (not minors_full or s.peer)]
         if not victims:
             return False
