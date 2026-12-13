@@ -5647,4 +5647,5 @@ const i18n_en_text = {
 "срез трафика → адрес в проблеме → проба без обхода → подбор → итоговая проверка → профиль применён": "traffic snapshot → address in trouble → probe without bypass → search → final check → profile applied",
 "Что видно в карточке": "What the card shows",
 "работающие стратегии (имена профилей), счётчики пакетов, журнал режима и причины задержек": "working strategies (profile names), packet counters, the mode journal and reasons for delays",
+"Галки в таблице — выбор маршрутов: по одному или все сразу (чекбокс в шапке). У выбранного над таблицей появляется панель массовых действий — включение, выключение, смена метода, экспорт выбранных и удаление.": "Checkboxes in the table select routes: one at a time or all at once (the header checkbox). For the selection, a bulk-actions panel appears above the table — enable, disable, change method, export selected, and delete.",
 };

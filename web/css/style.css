@@ -5529,8 +5529,8 @@ body.expert-mode .expert-note { display: none !important; }
 .ru-table .ru-col-via { width: 20%; }
 .ru-table .ru-col-check { width: 13%; }
 .ru-table .ru-col-act { width: 236px; }
-/* Без режима эксперта в строке нет «Применить» — колонка уже. */
-.ru-table:not(.ru-has-sel) .ru-col-act { width: 180px; }
+/* Вне режима эксперта в строке нет «Применить» — колонка уже. */
+body:not(.expert-mode) .ru-table .ru-col-act { width: 180px; }
 /* Шапка «Маршрутизации»: заголовок, под ним — одна ровная строка
    действий, главная «+ Маршрут» первой (раньше она одна уезжала на
    вторую строку, а остальные кнопки рассыпались по ширине). */
@@ -5611,8 +5611,7 @@ body.expert-mode .expert-note { display: none !important; }
        заголовки рвались до «Маршр/ут», «Чт/о». */
     .ru-table colgroup, .ru-table thead { display: none; }
     .ru-table, .ru-table tbody, .ru-table tr, .ru-table td { display: block; width: 100%; }
-    .ru-table tr { position: relative; padding: 10px 0; border-bottom: 1px solid var(--border); }
-    .ru-table.ru-has-sel tr { padding-left: 30px; }
+    .ru-table tr { position: relative; padding: 10px 0 10px 30px; border-bottom: 1px solid var(--border); }
     .ru-table tr:last-child { border-bottom: none; }
     .ru-table td { padding: 2px 0; border: none; }
     .ru-table td.ru-td-sel { position: absolute; left: 0; top: 10px; width: auto; }
