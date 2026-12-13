@@ -92,6 +92,13 @@ class FakeAuto:
                     "error": "сервиса нет"}
         return {"ok": True, "key": key}
 
+    def delete(self, key):
+        return self._act("delete", key)
+
+    def delete_stubs(self):
+        self.calls.append(("delete_stubs",))
+        return {"ok": True, "removed": 2}
+
 
 class _Base(unittest.TestCase):
     def setUp(self):
@@ -236,6 +243,24 @@ class TestRest(_Base):
             "POST", "/api/geneva/auto/reset", body=b"{}",
             content_type="application/json")
         self.assertTrue(status.startswith("400"), status)
+
+    def test_delete_and_delete_stubs(self):
+        ok = self.client.post_json("/api/geneva/auto/delete",
+                                   {"key": "dns:93.184.216.53"})
+        self.assertTrue(ok["ok"])
+        self.assertEqual(self.auto.calls[-1], ("delete", "dns:93.184.216.53"))
+        status, _ = self.client._call(
+            "POST", "/api/geneva/auto/delete",
+            body=json.dumps({"key": "web:nope"}).encode(),
+            content_type="application/json")
+        self.assertTrue(status.startswith("404"), status)
+        status, _ = self.client._call(
+            "POST", "/api/geneva/auto/delete", body=b"{}",
+            content_type="application/json")
+        self.assertTrue(status.startswith("400"), status)
+        ok = self.client.post_json("/api/geneva/auto/delete-stubs", {})
+        self.assertEqual(ok["removed"], 2)
+        self.assertEqual(self.auto.calls[-1], ("delete_stubs",))
 
 
 class TestMcp(_Base):

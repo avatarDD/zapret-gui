@@ -5891,6 +5891,11 @@ body.expert-mode .expert-note { display: none !important; }
 .gv-auto-switch { margin-left: auto; display: inline-flex; align-items: center;
     gap: 6px; font-weight: normal; cursor: pointer; }
 .gv-auto-status { margin-bottom: 4px; }
+.gv-auto-cap { margin: 6px 0 8px; }
+.gv-auto-cap-track { height: 4px; border-radius: 2px; margin-top: 3px;
+    background: var(--border, #333); overflow: hidden; }
+.gv-auto-cap-fill { height: 100%; background: var(--success, #34d399); }
+.gv-auto-cap-fill.full { background: var(--error, #f85149); }
 .gv-auto-table td { vertical-align: top; }
 .gv-auto-table .gv-ellipsis { max-width: 260px; }
 .gv-auto-details { margin-top: 10px; }

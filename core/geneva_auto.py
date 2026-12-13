@@ -109,6 +109,37 @@ ADDRESS_LIFE = 7 * DAY
 # через MAX_SERVICES (×4) и масштабируются сами. Потолок групп движка —
 # отдельная величина (MAX_GROUPS, очереди 340..403), сюда не входит.
 MAX_SERVICES = 1000
+
+# ── Огарки имени (issue #503, путь B): ручная вычистка ────────────────
+# До фикса 9920fbf pcap_reader резал длинный ClientHello, SNI терялся,
+# и в книгу падали обрывки домена — «.googl», «.githu», «.goog»
+# (первые 4–5 символов реального имени: pcap резал конец буфера).
+# Фикс на роутере
+# применён, новые огарки не рождаются; старьё юзер убирает сам в
+# интерфейсе: «Вычистить кривые» и «Удалить» в меню строки
+# (geneva_auto_manager.delete/delete_stubs).
+
+STUB_LABELS = ("googlevideo", "googleapis", "githubusercontent", "google")
+STUB_KEEP = ("pki.goog",)        # короткие реальные домены, не огарки
+
+
+def is_stub_host(host: str) -> bool:
+    """Имя — огарок обрезанного SNI? Огарок: последний label не является
+    полным именем из STUB_LABELS, но является его строгим началом
+    («googl» → «googlevideo»). Полный label (google.com) и домены из
+    STUB_KEEP огарком не считаются."""
+    h = (host or "").strip().lower()
+    if not h:
+        return False
+    for keep in STUB_KEEP:
+        if h == keep or h.endswith("." + keep):
+            return False
+    label = h.rsplit(".", 1)[-1]
+    if not label or label in STUB_LABELS:
+        return False
+    return any(full.startswith(label) for full in STUB_LABELS)
+
+
 MAX_ADDRESSES = 64
 MAX_PORTS = 8
 MAX_TIMES = 200                   # отметок времени в одном списке
@@ -1127,6 +1158,11 @@ class Book:
         s.no_connections = []
         _move(s, WATCHING, now, "")
         return True
+
+    def remove(self, key: str) -> bool:
+        """Забыть сервис целиком: строка уходит из книги (ручное
+        удаление в интерфейсе, issue #503)."""
+        return self._services.pop(key, None) is not None
 
     def interrupted(self, key: str, now: float) -> None:
         s = self.find(key)

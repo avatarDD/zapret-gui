@@ -257,6 +257,7 @@ class TestScenario(_Base):
 
         # выключение: группы и правила сняты, учёт возвращён
         st = m.status()
+        self.assertEqual(st["book_cap"], ga.MAX_SERVICES)
         self.assertEqual(st["groups"][0]["strategy"], STRAT)
         self.assertEqual([x["key"] for x in st["services"]],
                          ["dns:" + DNS_IP])          # без «работает»
