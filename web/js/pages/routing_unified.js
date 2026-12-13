@@ -875,12 +875,6 @@ const RoutingUnifiedPage = (() => {
         }
     }
 
-    // По классу body, а не по localStorage: при заблокированном хранилище
-    // режим включается (класс есть), а сохранить его нельзя.
-    function _expert() {
-        return document.body.classList.contains('expert-mode');
-    }
-
     function renderBody() {
         const box = document.getElementById('ru-body');
         if (!box) return;
@@ -908,26 +902,26 @@ const RoutingUnifiedPage = (() => {
             </div></div>`;
             return;
         }
-        // Галочки и массовые действия — для опытных; колонка «Проверка» —
-        // только когда хоть один маршрут проверяется (иначе в ней везде
-        // «не проверяется»).
-        const sel = _expert();
-        if (!sel && selected.size) selected.clear();
+        // Колонка «Проверка» — только когда хоть один маршрут проверяется
+        // (иначе в ней везде «не проверяется»). Галки выделения и массовые
+        // действия — всегда: выбор строк базовая операция, а не
+        // «продвинутая»; раньше колонка висела на режиме эксперта, и в
+        // браузере без него выбора маршрутов просто не было.
         const check = routes.some(r => r.monitor_enabled);
         const allSel = visible.every(r => selected.has(r.id));
         // table-layout: fixed (общий .table) без colgroup делил ширину
         // поровну на все колонки — и кнопки не влезали в свою часть,
         // вылезая за край карточки.
-        box.innerHTML = `<div class="card"><table class="table ru-table ${sel ? 'ru-has-sel' : ''}">
-            <colgroup>${sel ? '<col class="ru-col-sel">' : ''}<col><col class="ru-col-what">
+        box.innerHTML = `<div class="card"><table class="table ru-table">
+            <colgroup><col class="ru-col-sel"><col><col class="ru-col-what">
                 <col class="ru-col-via">${check ? '<col class="ru-col-check">' : ''}<col class="ru-col-act"></colgroup>
             <thead><tr>
-                ${sel ? `<th><input type="checkbox" data-action="selectAll"
-                    title="Выбрать все видимые" ${allSel ? 'checked' : ''}></th>` : ''}
+                <th><input type="checkbox" data-action="selectAll"
+                    title="Выбрать все видимые" ${allSel ? 'checked' : ''}></th>
                 <th>Маршрут</th><th>Что</th><th>Через</th>
                 ${check ? '<th>Проверка</th>' : ''}<th></th>
             </tr></thead>
-            <tbody>${visible.map(r => rowHtml(r, sel, check)).join('')}</tbody>
+            <tbody>${visible.map(r => rowHtml(r, check)).join('')}</tbody>
         </table></div>`;
         renderBulkBar();
     }
@@ -954,6 +948,14 @@ const RoutingUnifiedPage = (() => {
 
     function toggleSelect(id, on) {
         if (on) selected.add(id); else selected.delete(id);
+        // Шапка «выбрать все» — синхронно: отмечен каждый видимый,
+        // галка включается (иначе до следующей перерисовки она врёт).
+        const head = document.querySelector(
+            '#ru-body thead input[data-action="selectAll"]');
+        if (head) {
+            head.checked = routes.filter(r => matchesVia(r) && matchesSearch(r))
+                                 .every(r => selected.has(r.id));
+        }
         renderBulkBar();
     }
 
@@ -1206,7 +1208,7 @@ const RoutingUnifiedPage = (() => {
         return notes.map(n => `<div class="text-error" style="font-size:11px; margin-top:2px;">⚠ ${n}</div>`).join('');
     }
 
-    function rowHtml(r, sel, showCheck) {
+    function rowHtml(r, showCheck) {
         const st = statusMap[r.id] || {};
         const active = st.active_method || r.method;
         const mon = st.monitor || {};
@@ -1235,8 +1237,8 @@ const RoutingUnifiedPage = (() => {
             ? `<span class="badge badge-warning ru-badge" title="${escAttr(ov.map(overlapText).join('\n'))}">пересекается (${ov.length})</span>`
             : '';
         return `<tr>
-            ${sel ? `<td class="ru-td-sel"><input type="checkbox" data-action="selectRow" data-id="${esc(r.id)}"
-                       ${selected.has(r.id) ? 'checked' : ''}></td>` : ''}
+            <td class="ru-td-sel"><input type="checkbox" data-action="selectRow" data-id="${esc(r.id)}"
+                       ${selected.has(r.id) ? 'checked' : ''}></td>
             <td>${enabledDot} <strong>${esc(r.name)}</strong> ${ovBadge}
                 ${r.failover_enabled ? '<span class="badge badge-info ru-badge" title="При сбое переключится на резервный метод">авто-переключение</span>' : ''}</td>
             <td style="font-size:12px;" data-label="Что">${esc(trafficSummary(r))}
@@ -2516,10 +2518,6 @@ const RoutingUnifiedPage = (() => {
         // каждом переходе, а этот слушатель — нет).
         if (!_keyBound) {
             _keyBound = true;
-            // Режим эксперта меняет колонки таблицы — перерисовать.
-            document.addEventListener('expert-changed', () => {
-                if (document.getElementById('ru-body')) renderBody();
-            });
             // Меню «Ещё» закрывается кликом мимо него и после выбора пункта.
             document.addEventListener('click', (e) => {
                 const sum = e.target.closest('.ru-more > summary');
