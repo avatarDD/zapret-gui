@@ -262,6 +262,34 @@ class TestBookQueue(unittest.TestCase):
                           port=443, time=1000.0, health=ga.OK)], 1000.0)
         self.assertEqual(len(b.services), n + 1)   # сайту место есть
 
+    def test_pinned_service_keeps_its_place(self):
+        # полная книга: закреплённый пир — самый старый; вытеснять
+        # можно только свободного (закреплённые место держат)
+        b = ga.Book()
+        for i in range(ga.MAX_SERVICES - 1):
+            s = svc("ep:udp:udp:10.0.%d.%d:51413" % (i // 250, i % 250),
+                    kind=ga.ENDPOINT, transport="udp", status=ga.WATCHING,
+                    app="udp", ports=(51413,), last_seen=float(i + 1))
+            s.priority = gal.base_priority(s, b.lists)
+            b._services[s.key] = s
+        pinned = svc("ep:udp:udp:9.9.9.9:51413", kind=ga.ENDPOINT,
+                     transport="udp", status=ga.WATCHING, app="udp",
+                     ports=(51413,), last_seen=0.0)
+        pinned.priority = gal.base_priority(pinned, b.lists)
+        pinned.pinned = True
+        b._services[pinned.key] = pinned
+        self.assertEqual(len(b.services), ga.MAX_SERVICES)
+        self.assertTrue(pinned.peer)
+        b.feed([ga.Sample(key="ep:udp:udp:11.0.0.1:51413", kind=ga.ENDPOINT,
+                          transport="udp", name="p", app="udp",
+                          ip="11.0.0.1", port=51413, time=1000.0,
+                          health=ga.OK)], 1000.0)
+        self.assertEqual(len(b.services), ga.MAX_SERVICES)
+        self.assertIsNotNone(b.find("ep:udp:udp:9.9.9.9:51413"))
+        self.assertIsNone(b.find("ep:udp:udp:10.0.0.0:51413"))
+        self.assertIsNotNone(b.find("ep:udp:udp:10.0.0.1:51413"))
+        self.assertIsNotNone(b.find("ep:udp:udp:11.0.0.1:51413"))
+
     def test_detector_and_dns_poison(self):
         s = svc("web:a.example", status=ga.WATCHING, host="www.a.example",
                 ips=("1.1.1.1",))
