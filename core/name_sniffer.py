@@ -31,16 +31,18 @@
 
 * UDP с исходным портом 53 (DNS-ответы, IPv4 и IPv6) — A/AAAA → имя
   вопроса;
-* TCP к портам 443 и 80, у которых данные начинаются с ``0x16``
-  (TLS handshake) или с ``G``/``P``/``H`` (GET, POST/PUT/PATCH, HEAD) —
-  SNI ClientHello и ``Host`` → адрес сервера.
+* TCP к портам 443 и 80 — SNI ClientHello и ``Host`` → адрес сервера.
+  ClientHello, разрезанный на сегменты (issue #503), склеивается по
+  4-кортежу: неполные буферы живут в ограниченной таблице (потоков,
+  байтов и сегментов — бюджеты; плюс TTL), завершающий сегмент
+  отдаёт полное имя.
 
-Остальной трафик фильтр отбрасывает в ядре, поэтому нагрузка на роутер —
-десятки пакетов в секунду, а не весь поток. Ничего не пишется на диск и
-никуда не отправляется: только карта «IP → имя» в памяти (на сутки, как
-у детектора). QUIC Initial не разбирается (нужен AES, его нет в stdlib):
-имя QUIC — из DNS. Фрагменты IPv4 и цепочки заголовков IPv6 фильтр
-пропускает мимо.
+Остальной трафик фильтр отбрасывает в ядре; голые ACK потока к 443/80
+проходят (ядро длину пакета не видит) и отсеиваются в Python дёшево.
+Ничего не пишется на диск и никуда не отправляется: только карта
+«IP → имя» в памяти (на сутки, как у детектора). QUIC Initial не
+разбирается (нужен AES, его нет в stdlib): имя QUIC — из DNS.
+Фрагменты IPv4 и цепочки заголовков IPv6 фильтр пропускает мимо.
 
 Нет прав на ``AF_PACKET`` (не root, нет ``CAP_NET_RAW``) — сборщик не
 стартует и пишет одну строку в журнал; режим работает, как раньше.
@@ -62,6 +64,12 @@ SO_ATTACH_FILTER = 26
 SNAPLEN = 2048            # ClientHello с ключом ML-KEM — до ~1.8 КБ
 RECV_TIMEOUT = 1.0
 WEB_PORTS = (443, 80)
+
+# Неполные ClientHello (issue #503): склейка сегментов по 4-кортежу.
+MAX_STREAMS = 64            # потоков одновременно
+MAX_STREAM_BYTES = 8192     # буфер склейки одного потока
+MAX_STREAM_PACKETS = 8      # сегментов одного потока
+STREAM_TTL = 10.0           # секунд: неполный поток живёт столько
 
 # ───────────────────────────── BPF ──────────────────────────────────
 # Классический BPF (linux/filter.h): (code, jt, jf, k).
@@ -107,7 +115,7 @@ def _assemble(prog) -> list:
 
 
 def bpf_program() -> list:
-    """Фильтр: DNS-ответы и первые байты запросов к 443/80 (см. модуль).
+    """Фильтр: DNS-ответы и любые TCP-данные к 443/80 (см. модуль).
     Смещения — от IP-заголовка (``SOCK_DGRAM``)."""
     return _assemble([
         (_LDB_ABS, None, None, 0),
@@ -135,8 +143,7 @@ def bpf_program() -> list:
         (_AND_K, None, None, 0x3c),
         (_ADD_X, None, None, 0),
         (_TAX, None, None, 0),
-        (_LDB_IND, None, None, 0),                # первый байт данных
-        (_JA, None, None, "payload"),
+        (_JA, None, None, "accept"),              # данные — смотрит Python
         "v6:",
         (_LDB_ABS, None, None, 6),                # next header
         (_JEQ_K, "v6udp", None, 17),
@@ -154,12 +161,7 @@ def bpf_program() -> list:
         (_AND_K, None, None, 0x3c),
         (_ADD_K, None, None, 40),
         (_TAX, None, None, 0),
-        (_LDB_IND, None, None, 0),
-        "payload:",
-        (_JEQ_K, "accept", None, 0x16),
-        (_JEQ_K, "accept", None, ord("G")),
-        (_JEQ_K, "accept", None, ord("P")),
-        (_JEQ_K, "accept", "drop", ord("H")),
+        (_JA, None, None, "accept"),
         "accept:",
         (_RET_K, None, None, SNAPLEN),
         "drop:",
@@ -187,6 +189,8 @@ def parse_packet(pkt: bytes) -> list:
     DNS-ответ — пары из A/AAAA; TLS ClientHello — SNI и адрес
     назначения; HTTP-запрос — ``Host``. Любая неожиданность — пустой
     список: фильтр в ядре грубый, а сюда может прийти что угодно.
+    Разрезанный на сегменты ClientHello тоже пустой список — склейку
+    ведёт ``_StreamTable`` (issue #503).
     """
     try:
         if len(pkt) < 20:
@@ -250,6 +254,121 @@ def _is_hostname(name: str) -> bool:
     except ValueError:
         pass
     return all(ch.isalnum() or ch in "-._" for ch in name)
+
+
+# ─────────────────── склейка разрезанных ClientHello ───────────────
+
+class _Stream:
+    """Один неполный ClientHello: накопленные байты и следующий seq."""
+
+    __slots__ = ("data", "next_seq", "deadline", "packets")
+
+    def __init__(self, data, next_seq, deadline, packets):
+        self.data = data
+        self.next_seq = next_seq
+        self.deadline = deadline
+        self.packets = packets
+
+
+class _StreamTable:
+    """Склейка сегментов разрезанного ClientHello (issue #503).
+
+    Первый сегмент разрезанного ClientHello не содержит полного
+    SNI-блока — ``parse_packet`` на нём молчит, и имя теряется.
+    Таблица по 4-кортежу держит накопленные байты и следующий seq;
+    завершающий сегмент закрывает поток и отдаёт полное имя.
+    Бюджеты (``MAX_STREAMS``/``MAX_STREAM_BYTES``/
+    ``MAX_STREAM_PACKETS``) и ``STREAM_TTL`` ограничивают память:
+    поток, который так и не собрался, умирает сам.
+    """
+
+    def __init__(self):
+        self._streams = {}
+
+    def feed(self, pkt, now):
+        """Сегмент к 443/80 → ``[]``; завершающий сегмент разрезанного
+        ClientHello — ``[(ip, имя)]``. Голые ACK, чужие порты и разрывы
+        последовательности таблицы не плодят."""
+        try:
+            if len(pkt) < 20:
+                return []
+            ver = pkt[0] >> 4
+            if ver == 4:
+                ihl = (pkt[0] & 0x0F) * 4
+                if ihl < 20 or len(pkt) < ihl + 8:
+                    return []
+                if struct.unpack("!H", pkt[6:8])[0] & 0x1FFF:
+                    return []
+                if pkt[9] != 6:
+                    return []
+                src, dst = pkt[12:16], pkt[16:20]
+                family = socket.AF_INET
+                l4 = pkt[ihl:]
+            elif ver == 6:
+                if len(pkt) < 48 or pkt[6] != 6:
+                    return []
+                src, dst = pkt[8:24], pkt[24:40]
+                family = socket.AF_INET6
+                l4 = pkt[40:]
+            else:
+                return []
+            if len(l4) < 20:
+                return []
+            dport = struct.unpack("!H", l4[2:4])[0]
+            if dport not in WEB_PORTS:
+                return []
+            doff = (l4[12] >> 4) * 4
+            data = l4[doff:]
+            if not data:
+                return []                  # SYN/ACK: склеивать нечего
+            sport = struct.unpack("!H", l4[0:2])[0]
+            seq = struct.unpack("!I", l4[4:8])[0]
+            key = (ver, src, dst, sport, dport)
+            st = self._streams.get(key)
+            if st is not None:
+                end = (seq + len(data)) & 0xFFFFFFFF   # хвост ДО нахлёста
+                diff = (st.next_seq - seq) & 0xFFFFFFFF
+                if st.deadline < now or diff >= (1 << 31):
+                    del self._streams[key]      # просрочен или провал
+                    st = None
+                elif diff:
+                    if diff >= len(data):
+                        return []               # разрыв — ждём хвост
+                    data = data[diff:]          # нахлёст ретрансляции
+            if st is None:
+                self._open(key, data, seq, now)
+                return []
+            st.data += data
+            # фронт — по нетронутому хвосту: нахлёст, уходящий за фронтом,
+            # не должен откатывать его (issue #503, overlap-ретрансляция)
+            st.next_seq = end
+            st.packets += 1
+            from core.pcap_reader import tls_sni
+            name = tls_sni(st.data)
+            if not name:
+                if st.packets >= MAX_STREAM_PACKETS \
+                        or len(st.data) > MAX_STREAM_BYTES:
+                    del self._streams[key]      # так и не собрался
+                return []
+            del self._streams[key]
+            name = name.strip().strip(".").lower()
+            if not name or not _is_hostname(name):
+                return []
+            return [(socket.inet_ntop(family, dst), name)]
+        except (IndexError, struct.error, ValueError, OSError):
+            return []
+
+    def _open(self, key, data, seq, now):
+        """Начать поток, только если сегмент — обрезанный ClientHello."""
+        from core.pcap_reader import tls_sni_truncated
+        if data[0] != 0x16 or not tls_sni_truncated(data):
+            return
+        if len(self._streams) >= MAX_STREAMS:
+            oldest = min(self._streams,
+                         key=lambda k: self._streams[k].deadline)
+            del self._streams[oldest]
+        self._streams[key] = _Stream(data, (seq + len(data)) & 0xFFFFFFFF,
+                                     now + STREAM_TTL, 1)
 
 
 # ───────────────────────────── сборщик ──────────────────────────────
@@ -326,6 +445,7 @@ class NameSniffer:
         if remember is None:
             from core.block_detector import remember_names
             remember = remember_names
+        streams = _StreamTable()
         try:
             while not stop.is_set():
                 try:
@@ -337,6 +457,9 @@ class NameSniffer:
                     break
                 self.stats["packets"] += 1
                 pairs = parse_packet(pkt)
+                if not pairs:
+                    # разрезанный ClientHello: копить сегменты (issue #503)
+                    pairs = streams.feed(pkt, time.monotonic())
                 if pairs:
                     try:
                         self.stats["names"] += remember(pairs) or 0

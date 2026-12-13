@@ -692,9 +692,11 @@ def analyze_capture(packets, server: str, port: int, transport: str,
     ``packets`` — записи :func:`core.pcap_reader.read_bytes` с
     ``payload``. Исходящие — к ``server:port`` (или с ``local_port``
     для P2P). Захват идёт на всех интерфейсах сразу: копии пакета с
-    LAN-стороны и с WAN (до и после NAT) склеиваются по payload'у.
-    ``replay`` — начало потока, где увидено рукопожатие: у TCP — данные
-    после SYN, у UDP — подряд идущие датаграммы того же протокола.
+    LAN-стороны и с WAN (до и после NAT) склеиваются по payload'у,
+    а TCP-сегменты — в порядке seq (ретрансляции приходят не по
+    порядку). ``replay`` — начало потока, где увидено рукопожатие:
+    у TCP — данные после SYN, у UDP — подряд идущие датаграммы того
+    же протокола.
     """
     flows = {}
     order = []
@@ -709,8 +711,8 @@ def analyze_capture(packets, server: str, port: int, transport: str,
             continue
         fid = pk.get("sport")
         if fid not in flows:
-            flows[fid] = {"syn": False, "payloads": [], "seqs": set(),
-                          "src": pk.get("src") or ""}
+            flows[fid] = {"syn": False, "payloads": [], "segs": [],
+                          "seqs": set(), "src": pk.get("src") or ""}
             order.append(fid)
         f = flows[fid]
         flags = pk.get("flags") or []
@@ -724,7 +726,9 @@ def analyze_capture(packets, server: str, port: int, transport: str,
             if seq in f["seqs"]:
                 continue                  # повтор или копия до/после NAT
             f["seqs"].add(seq)
-        elif f["payloads"] and f["payloads"][-1] == data:
+            f["segs"].append((seq, bytes(data)))
+            continue
+        if f["payloads"] and f["payloads"][-1] == data:
             continue                      # та же датаграмма на втором iface
         f["payloads"].append(bytes(data))
 
@@ -733,6 +737,12 @@ def analyze_capture(packets, server: str, port: int, transport: str,
     for fid in order:
         f = flows[fid]
         pls = f["payloads"]
+        if transport == "tcp" and f["segs"]:
+            # ретрансляция могла быть снята не по порядку — склеиваем
+            # сегменты в порядке seq (иначе разрезанный ClientHello
+            # рассыпается, issue #503)
+            pls = [d for _s, d in sorted(f["segs"],
+                                         key=lambda s: s[0] or 0)]
         best["outgoing"] += len(pls)
         if not pls:
             continue
@@ -752,7 +762,7 @@ def analyze_capture(packets, server: str, port: int, transport: str,
         host = ""
         if app == "tls":
             from core.pcap_reader import tls_sni
-            host = tls_sni(b"".join(pls[:MAX_REPLAY]))
+            host = tls_sni(_join_within(pls, MAX_REPLAY_BYTES))
         elif app == "http":
             from core.pcap_reader import http_host
             host = http_host(pls[0])[0]
@@ -781,15 +791,30 @@ def analyze_capture(packets, server: str, port: int, transport: str,
     return best
 
 
+def _join_within(payloads, limit: int) -> bytes:
+    """Склеивает сегменты подряд до байтового лимита (разрезанный
+    ClientHello может не уложиться в ``MAX_REPLAY`` штук)."""
+    out = b""
+    for p in payloads:
+        if len(out) + len(p) > limit:
+            break
+        out += p
+    return out
+
+
 def _first_message(segments, app: str) -> list:
     """Первое сообщение клиента по TCP из сегментов после SYN.
 
     Повторяется только оно (ClientHello, hard reset OpenVPN): дальше
     у TLS идут Finished и данные сессии, их повтор бессмыслен. Длина —
-    из заголовка записи TLS или двухбайтовой длины OpenVPN.
+    из заголовка записи TLS или двухбайтовой длины OpenVPN. Бюджет —
+    байтовый (``MAX_REPLAY_BYTES``), а не штучный: разрезанный
+    ClientHello может растянуться на много сегментов (issue #503).
     """
     data = b""
-    for p in segments[:MAX_REPLAY]:
+    for p in segments:
+        if len(data) + len(p) > MAX_REPLAY_BYTES:
+            break
         data += p
         if len(data) >= 5:
             break_at = 0

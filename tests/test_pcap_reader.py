@@ -198,6 +198,44 @@ class TestSniParser(unittest.TestCase):
             with self.subTest(payload=payload[:8]):
                 self.assertIsInstance(pcap_reader.tls_sni(payload), str)
 
+    def test_truncated_hello_is_flagged_not_named(self):
+        # Issue #503: разрезанный десинком ClientHello не даёт огарок
+        # имени, но даёт признак «обрезано» — по нему склейщик сегментов
+        # знает, что continuations ещё придут.
+        full = tls_client_hello(b"rr1---sn-4g5lzns7.googlevideo.com")
+        cut = full[:40]
+        self.assertEqual(pcap_reader.tls_sni(cut), "")
+        self.assertTrue(pcap_reader.tls_sni_truncated(cut))
+        # Целый ClientHello — полное имя и никакого «обрезано».
+        self.assertEqual(pcap_reader.tls_sni(full),
+                         "rr1---sn-4g5lzns7.googlevideo.com")
+        self.assertFalse(pcap_reader.tls_sni_truncated(full))
+        # Обрыв внутри имени: огарок («…googl») в карту не уезжает.
+        mid = full[:full.index(b"googlevideo") + 5]
+        self.assertEqual(pcap_reader.tls_sni(mid), "")
+        self.assertTrue(pcap_reader.tls_sni_truncated(mid))
+
+    def test_mishandled_lengths_stay_quiet(self):
+        # Длина записи больше буфера — «обрезано»; длина внутри буфера,
+        # но тело не сходится — мусор, не «обрезано».
+        payload = b"\x16\x03\x01" + struct.pack(">H", 500) + b"\x01" * 50
+        self.assertEqual(pcap_reader.tls_sni(payload), "")
+        self.assertTrue(pcap_reader.tls_sni_truncated(payload))
+
+
+class TestHttpHostParser(unittest.TestCase):
+    """`http_host` не отдаёт огарок значения Host (issue #503)."""
+
+    def test_host_cut_off_is_not_returned(self):
+        request = b"GET /x HTTP/1.1\r\nHost: pki.go"
+        host, method = pcap_reader.http_host(request)
+        self.assertEqual(host, "")
+        self.assertEqual(method, "GET")
+        # Завершающий \r\n есть — значение целое, отдаём.
+        host, method = pcap_reader.http_host(request + b"\r\n\r\n")
+        self.assertEqual(host, "pki.go")
+        self.assertEqual(method, "GET")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -552,9 +552,13 @@ README; в 2.0.1 первыми идут `packaging/s6/geneva/run`,
    виден — такие серверы только через `exclude`.
    **Имена** (отличие: AutoTuner видит SNI каждого соединения захватом ПК)
    — `core/name_sniffer.py` всё время режима: один `AF_PACKET`/`SOCK_DGRAM`
-   с BPF-фильтром в ядре (DNS-ответы с порта 53, первые байты запросов к
+   с BPF-фильтром в ядре (DNS-ответы с порта 53 и любые TCP-данные к
    443/80: TLS ClientHello → SNI, HTTP → Host, IPv4 и IPv6, любой тип
-   интерфейса) пишет в `block_detector.remember_names`. Без него на
+   интерфейса) пишет в `block_detector.remember_names`. Разрезанные по
+   сегментам ClientHello (ML-KEM — около 1.8 КБ) склеиваются по
+   4-кортежу, budgets: 64 потоков, 8 КБ, 8 сегментов, 10 с (issue
+   #503 — раньше огарок имени стал ключом сервиса); голые ACK проходят
+   фильтр и отсеиваются в Python. Без него на
    OpenWrt (dnsmasq пишет в syslog, секундный сниффер детектора, DoH в
    браузерах) почти всё было `ep:tcp:<ip>:443`. Нет прав на AF_PACKET —
    одна строка в журнале, имена только из журналов DNS. QUIC Initial не
@@ -590,7 +594,9 @@ README; в 2.0.1 первыми идут `packaging/s6/geneva/run`,
 4. **Протокол и replay** подозрительного endpoint/P2P — фоном короткий
    захват (`traffic_capture.capture_first`: фиксированный argv tcpdump,
    `-i any`, адрес + порт, 16 пакетов, снапшот 1500, файл удаляется,
-   payload'ы из прогона стираются). Разбор: DHT, OpenVPN (опкод 7/10),
+   payload'ы из прогона стираются; сегменты TCP склеиваются в порядке
+   seq и по байтовому бюджету 4 КБ, replay — по тому же бюджету
+   (issue #503)). Разбор: DHT, OpenVPN (опкод 7/10),
    TLS (+SNI), HTTP, QUIC Initial, Discord, STUN/ICE, DNS, DTLS,
    WireGuard; MTProto — нет (нужен AES). Replay — только
    `REPLAYABLE_APPS`, у TCP — ровно первое сообщение.

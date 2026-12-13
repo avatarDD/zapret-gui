@@ -538,6 +538,39 @@ class TestCapture(unittest.TestCase):
         self.assertEqual(res["host"], "blocked.example.org")
         self.assertEqual(res["replay"], [hello])
 
+    def test_split_hello_out_of_order(self):
+        """Ретрансляция, снятая первой: сегменты склеиваются в
+        порядке seq, а не порядка захвата (issue #503)."""
+        srv = "93.184.216.43"
+        hello = _client_hello("ordered.example.org")
+        frames = [_ip4_tcp(LAN, srv, 6000, 443, 1, 0x02),
+                  # хвост снят ПЕРЕД началом — на проводе они были иначе
+                  _ip4_tcp(LAN, srv, 6000, 443, 42, 0x18, hello[40:]),
+                  _ip4_tcp(LAN, srv, 6000, 443, 2, 0x18, hello[:40])]
+        pk = pcap_reader.read_bytes(_pcap(frames), payloads=True)["packets"]
+        res = ob.analyze_capture(pk, srv, 443, "tcp")
+        self.assertEqual(res["host"], "ordered.example.org")
+        self.assertEqual(res["replay"], [hello])
+
+    def test_split_hello_many_segments(self):
+        """ClientHello из большего числа сегментов, чем MAX_REPLAY,
+        склеивается целиком: буфер — байтовый, не штучный."""
+        srv = "93.184.216.44"
+        long_name = ("x" * 30 + "." + "y" * 30 + "." + "z" * 30 +
+                     ".example.org")
+        hello = _client_hello(long_name)
+        frames = [_ip4_tcp(LAN, srv, 6000, 443, 1, 0x02)]
+        seq = 2
+        for i in range(0, len(hello), 40):
+            frames.append(_ip4_tcp(LAN, srv, 6000, 443, seq, 0x18,
+                                   hello[i:i + 40]))
+            seq += 40
+        self.assertGreater(len(frames) - 1, ob.MAX_REPLAY)
+        pk = pcap_reader.read_bytes(_pcap(frames), payloads=True)["packets"]
+        res = ob.analyze_capture(pk, srv, 443, "tcp")
+        self.assertEqual(res["host"], long_name)
+        self.assertEqual(res["replay"], [hello])
+
     def test_dht_by_local_port(self):
         q = b"d1:ad2:id20:" + b"a" * 20 + b"e1:q4:ping1:t2:aa1:y1:qe"
         frames = [_ip4_udp(LAN, "93.184.216.%d" % i, 6881, 6881, q)

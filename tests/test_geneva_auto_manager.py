@@ -179,7 +179,7 @@ class _Base(unittest.TestCase):
 
 class TestSeedsBundled(_Base):
     """Набор известных стратегий из поставки: found() вливает его в
-    imported.json один раз за жизнь инсталляции, и он сразу в круге
+    imported.json один раз за версию набора, и он сразу в круге
     проверенных подбора."""
 
     def setUp(self):
