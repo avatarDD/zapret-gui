@@ -1673,6 +1673,47 @@ class GenevaAutoManager:
         self.note("%s: сброшен вручную" % s.name, en="%s: reset" % s.name)
         return {"ok": True, "key": key}
 
+    def delete(self, key: str) -> dict:
+        """Удалить сервис из книги вручную: строка исчезает совсем
+        (вместе с обходом и историей)."""
+        with self._lock:
+            s = self.book.find(key)
+            if s is None:
+                return {"ok": False, "error_code": "not_found",
+                        "error": "сервиса нет: %s" % key}
+            searching = key in self._works
+        if searching:
+            self._cancel_work(key)
+        with self._lock:
+            self.book.remove(key)
+            self._applied_sig = None
+            self._dirty = True
+            self.save(force=True)
+        self.note("%s: удалён вручную" % s.name, en="%s: deleted" % s.name)
+        return {"ok": True, "key": key}
+
+    def delete_stubs(self) -> dict:
+        """Вычистить огарки имени (issue #503): обрывки домена времён
+        до фиксации SNI. Щит юзера: закреплённые и важные не трогаются."""
+        with self._lock:
+            victims = [s for s in self.book.services
+                       if ga.is_stub_host(s.host)
+                       and not s.pinned
+                       and s.user_priority != "important"]
+            searching = [s.key for s in victims if s.key in self._works]
+            for s in victims:
+                self.book.remove(s.key)
+            if victims:
+                self._applied_sig = None
+                self._dirty = True
+                self.save(force=True)
+        for key in searching:
+            self._cancel_work(key)
+        if victims:
+            self.note("вычищено огарков имени: %d" % len(victims),
+                      en="stub names purged: %d" % len(victims))
+        return {"ok": True, "removed": len(victims)}
+
     # ── действия над сервисом ──
 
     def _service_or_error(self, key: str):
@@ -1991,6 +2032,7 @@ class GenevaAutoManager:
                 "observed": int(self.last_slice.get("observed", 0)),
                 "counts": self.book.counts(),
                 "total": len(self.book.services),
+                "book_cap": ga.MAX_SERVICES,
                 "services": items, "groups": groups, "search": search,
                 "problems": list(self.problems),
                 "offload": self.offload,

@@ -38,6 +38,8 @@ API движка geneva_c и выбора движка обхода.
                                      error_code need_confirm
   POST /api/geneva/auto/disable   — выключить
   POST /api/geneva/auto/reset     — забыть сервис {key}
+  POST /api/geneva/auto/delete    — удалить сервис из книги {key}
+  POST /api/geneva/auto/delete-stubs — вычистить огарки имени
   POST /api/geneva/auto/settings  — {workers 1–64, max_groups 1–64,
                                      split_workers, by_name, final_check}
   GET  /api/geneva/auto/workers-suggest — сколько «потоков» советует
@@ -392,6 +394,19 @@ def register(app):
             return _auto_reply({"ok": False, "error_code": "bad_value",
                                 "error": "pinned: true или false"})
         return _auto_reply(get_geneva_auto_manager().pin(key, pinned))
+
+    @app.route("/api/geneva/auto/delete", method="POST")
+    def geneva_auto_delete():
+        from core.geneva_auto_manager import get_geneva_auto_manager
+        key = _auto_key()
+        if not key:
+            return {"ok": False, "error": "не указан сервис (key)"}
+        return _auto_reply(get_geneva_auto_manager().delete(key))
+
+    @app.route("/api/geneva/auto/delete-stubs", method="POST")
+    def geneva_auto_delete_stubs():
+        from core.geneva_auto_manager import get_geneva_auto_manager
+        return _reply(get_geneva_auto_manager().delete_stubs())
 
     @app.route("/api/geneva/auto/try", method="POST")
     def geneva_auto_try():

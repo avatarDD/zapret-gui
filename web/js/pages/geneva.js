@@ -636,6 +636,7 @@ const GenevaPage = (() => {
         }).join('');
         const table = services.length ? `
             <input type="search" id="gv-auto-filter" class="form-control gv-auto-filter" placeholder="${esc(_tr('geneva.auto.filter'))}" value="${esc(_autoFilter)}">
+            <button class="btn btn-ghost btn-sm" id="gv-auto-purge" title="${esc(_tr('geneva.auto.purge_tip'))}">${esc(_tr('geneva.auto.purge'))}</button>
             ${rows ? `<div class="table-wrap"><table class="table gv-auto-table">
                 <thead><tr>
                     <th>${esc(_tr('geneva.auto.col_service'))}</th>
@@ -681,12 +682,22 @@ const GenevaPage = (() => {
         const slotsLine = fewer
             ? _tr('geneva.auto.split_now', { n: a.search_slots, m: a.search_slots_wanted })
             : '';
+        // Границы книги видны: сколько мест занято из капа (кап 1000,
+        // при переполнении первыми вытесняются свободные Minor'ы).
+        const cap = a.book_cap || 0;
+        const used = a.total || 0;
+        const capLine = cap > 0 ? `
+            <div class="gv-auto-cap" title="${esc(_tr('geneva.auto.book_cap_tip', { used, cap }))}">
+                <div class="text-muted">${esc(_tr('geneva.auto.book_cap', { used, cap }))}</div>
+                <div class="gv-auto-cap-track"><div class="gv-auto-cap-fill${used >= cap ? ' full' : ''}" style="width:${Math.min(100, Math.round((used / cap) * 100))}%"></div></div>
+            </div>` : '';
         box.innerHTML = `
             <div class="gv-auto-status"><strong>${esc(phase)}</strong>${searchLine}</div>
             ${slotsLine ? `<div class="text-muted">${esc(slotsLine)}</div>` : ''}
             ${extra.length ? `<div class="text-muted">${esc(extra.join(' · '))}</div>` : ''}
             <div class="text-muted">${esc(_tr('geneva.auto.summary', {
                 total: a.total || 0, applied, busy, nobypass, flows: a.connections || 0 }))}</div>
+            ${capLine}
             ${_autoProblems(a)}
             <label class="gv-check"><input type="checkbox" id="gv-auto-all" ${_autoAll ? 'checked' : ''}>
                 ${esc(_tr('geneva.auto.show_all'))}</label>
@@ -708,6 +719,8 @@ const GenevaPage = (() => {
                 if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
             });
         }
+        const purge = document.getElementById('gv-auto-purge');
+        if (purge) purge.addEventListener('click', _autoPurgeStubs);
     }
 
     function _autoMenu(s) {
@@ -725,6 +738,7 @@ const GenevaPage = (() => {
                 ${item('try', 'geneva.auto.act.try')}
                 ${item('nosearch', 'geneva.auto.act.no_search')}
                 ${item('reset', 'geneva.auto.reset')}
+                ${item('delete', 'geneva.auto.delete')}
             </div>
         </details>`;
     }
@@ -742,6 +756,7 @@ const GenevaPage = (() => {
         };
         try {
             if (act === 'reset') return _autoReset(key);
+            if (act === 'delete') return _autoDelete(key);
             if (act === 'nflog') return _installNflog();
             if (act === 'try') {
                 const strategy = (window.prompt(_tr('geneva.auto.try_prompt')) || '').trim();
@@ -1060,6 +1075,35 @@ const GenevaPage = (() => {
     async function _autoReset(key) {
         try {
             await API.post('/api/geneva/auto/reset', { key });
+        } catch (e) {
+            Toast.error(errText(e));
+        }
+        _refresh();
+    }
+
+    async function _autoDelete(key) {
+        const s = ((_lastAuto || {}).services || []).find(x => x.key === key);
+        const ok = await Confirm.show(_tr('geneva.auto.delete_title'),
+            esc(_tr('geneva.auto.delete_text', { name: (s && s.name) || key })),
+            { confirmLabel: _tr('geneva.auto.delete_ok') });
+        if (!ok) return;
+        try {
+            await API.post('/api/geneva/auto/delete', { key });
+            Toast.success(_tr('geneva.auto.delete_done'));
+        } catch (e) {
+            Toast.error(errText(e));
+        }
+        _refresh();
+    }
+
+    async function _autoPurgeStubs() {
+        const ok = await Confirm.show(_tr('geneva.auto.purge_title'),
+            esc(_tr('geneva.auto.purge_text')),
+            { confirmLabel: _tr('geneva.auto.purge_ok') });
+        if (!ok) return;
+        try {
+            const r = await API.post('/api/geneva/auto/delete-stubs', {});
+            Toast.success(_tr('geneva.auto.purge_done', { n: (r && r.removed) || 0 }));
         } catch (e) {
             Toast.error(errText(e));
         }

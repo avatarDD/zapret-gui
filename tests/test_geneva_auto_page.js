@@ -52,6 +52,7 @@ function makeElement(id) {
 const AUTO_ON = {
     ok: true, enabled: true, running: true, phase: 'searching',
     counts: { applied: 1, searching: 1, ip_blocked: 1 }, total: 5,
+    book_cap: 1000,
     connections: 120,
     services: [
         { key: 'dns:93.184.216.53', name: 'DNS 93.184.216.53',
@@ -170,10 +171,13 @@ test('включённый: фаза, сводка, сервисы и групп
     const html = env.elements.get('gv-auto').innerHTML;
     assert.match(html, /подбирает стратегию/);
     assert.match(html, /Сервисов: 5 · обход работает: 1 · в работе: 1 · без обхода: 1 · соединений в последнем срезе: 120/);
+    assert.match(html, /Занято 5 из 1000 мест книги/);
+    assert.match(html, /gv-auto-cap-fill" style="width:1%/);
     assert.match(html, /badge-success">обход работает/);
     assert.match(html, /пробую: \[TCP:flags:PA\]-drop-\| \\\//);
     assert.match(html, /data-auto-act="reset" data-key="dns:93.184.216.53"/);
     assert.match(html, /data-auto-act="check" data-key="dns:93.184.216.53"/);
+    assert.match(html, /data-auto-act="delete" data-key="dns:93.184.216.53"/);
     assert.match(html, /<th>Важность<\/th>/);
     assert.match(html, /очередь 340/);
     assert.match(html, /Работающие стратегии \(1\)/);
@@ -239,6 +243,41 @@ test('меню «⋯»: действия над сервисом', async () => {
         '["/api/geneva/auto/pin",{"key":"dns:93.184.216.53","pinned":true}]');
     assert.strictEqual(await click('nosearch'),
         '["/api/geneva/auto/no-search",{"key":"dns:93.184.216.53"}]');
+});
+
+test('удаление сервиса: подтверждение и запрос', async () => {
+    const env = makeSandbox({ auto: AUTO_ON });
+    const root = await renderAuto(env);
+    const btn = { dataset: { autoAct: 'delete', key: 'dns:93.184.216.53' } };
+    await root.handlers.click[0]({ target: { closest: () => btn } });
+    for (let i = 0; i < 5; i++) await tick();
+    assert.strictEqual(env.calls.confirm, 1);
+    const posts = env.calls.post.filter(p => p[0] === '/api/geneva/auto/delete');
+    assert.strictEqual(posts.length, 1);
+    // объекты из другого контекста vm: сравниваем по JSON
+    assert.strictEqual(JSON.stringify(posts[0][1]), '{"key":"dns:93.184.216.53"}');
+});
+
+test('удаление: отказ в подтверждении — запроса нет', async () => {
+    const env = makeSandbox({ auto: AUTO_ON, confirm: false });
+    const root = await renderAuto(env);
+    const btn = { dataset: { autoAct: 'delete', key: 'dns:93.184.216.53' } };
+    await root.handlers.click[0]({ target: { closest: () => btn } });
+    for (let i = 0; i < 5; i++) await tick();
+    assert.strictEqual(env.calls.confirm, 1);
+    assert.strictEqual(env.calls.post.filter(p => p[0] === '/api/geneva/auto/delete').length, 0);
+});
+
+test('«Вычистить кривые»: подтверждение и запрос', async () => {
+    const env = makeSandbox({ auto: AUTO_ON });
+    await renderAuto(env);
+    const purge = env.elements.get('gv-auto-purge');
+    assert.ok(purge.handlers.click && purge.handlers.click.length,
+        'кнопка подписана на click');
+    purge.handlers.click[0]();
+    for (let i = 0; i < 5; i++) await tick();
+    assert.strictEqual(env.calls.confirm, 1);
+    assert.strictEqual(env.calls.post.filter(p => p[0] === '/api/geneva/auto/delete-stubs').length, 1);
 });
 
 test('фильтр и стабильный порядок', async () => {

@@ -387,7 +387,9 @@ REST: см. docstring `api/geneva.py`, все пути под `/api/geneva/*`, �
 `/api/bypass/engine`. Режим «Авто»: `GET /api/geneva/auto[?all=1]`,
 `POST /api/geneva/auto/enable {confirm}` (без `confirm: true` при нужном
 переключении движка — 409 `need_confirm`), `POST …/disable`,
-`POST …/reset {key}`, `POST …/check-now|priority|pin|try|no-search
+`POST …/reset {key}`, `POST …/delete {key}` (ручное удаление из книги),
+`POST …/delete-stubs` (вычистка огарков имени),
+`POST …/check-now|priority|pin|try|no-search
 {key, …}`, `GET/POST …/lists`. Карточка «Авто» — секция `auto` страницы
 `web/js/pages/geneva.js` (раздел «Обход DPI» и вкладка «Управление →
 geneva_c»), тексты — `geneva.auto.*` в `web/js/i18n/*`.
