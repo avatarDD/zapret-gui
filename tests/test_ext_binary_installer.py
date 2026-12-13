@@ -13,6 +13,18 @@ from unittest import mock
 
 from core import ext_binary_installer as ebi
 
+# Тег/ассет geneva «ровно на пине» и «новее пина» для моков установщика:
+# выводятся из GENEVA_VERSION, чтобы при переезде пина тесты не попадали
+# молча в ветку «на пине» (там требуется манифестный sha256).
+GENEVA_PIN_TAG = "v" + ebi.GENEVA_VERSION
+GENEVA_PIN_ASSET = "geneva-%s-linux-aarch64.tar.gz" % ebi.GENEVA_VERSION
+GENEVA_NEWER_TAG = "v%s.1" % ebi.GENEVA_VERSION
+GENEVA_NEWER_ASSET = "geneva-%s.1-linux-aarch64.tar.gz" % ebi.GENEVA_VERSION
+# Произвольная «старая» версия установленного бинарника для моков
+# (_get_version): не тег релиза; должна отличаться от тега апстрима,
+# иначе сработает ветка skip-if-versions-match.
+GENEVA_INSTALLED_OLD = "1.9.9"
+
 
 def _elf(machine: int, little: bool = True, bits: int = 64) -> bytes:
     """Минимальный ELF-заголовок: дальше содержимое не важно, _elf_arch
@@ -1116,16 +1128,16 @@ class TestGenevaFollowsLatestRelease(unittest.TestCase):
         # Апстрим новее пина: точного имени из arch_map в релизе нет —
         # имя рендерит asset_template с фактическим тегом.
         res, mock_download = self._install(
-            mock_release, "v2.0.5", "geneva-2.0.5-linux-aarch64.tar.gz")
+            mock_release, GENEVA_NEWER_TAG, GENEVA_NEWER_ASSET)
         self.assertTrue(res["ok"])
-        self.assertEqual(res["tag"], "v2.0.5")
+        self.assertEqual(res["tag"], GENEVA_NEWER_TAG)
         # ставим ПОСЛЕДНИЙ релиз: пустой тег = /releases/latest
         mock_release.assert_called_once_with(
             self.GENEVA_REPO, "", transport="")
         # качали именно отрендеренное имя, а не «пиновое» из arch_map
         self.assertEqual(mock_download.call_args[0][0],
                          "https://example.invalid/"
-                         "geneva-2.0.5-linux-aarch64.tar.gz")
+                         + GENEVA_NEWER_ASSET)
         # новее пина: манифестный sha256 не применяется, файл сумм
         # релиза проверен (v_res без skipped)
         self.assertFalse(res["sha256_pinned"])
@@ -1143,12 +1155,12 @@ class TestGenevaFollowsLatestRelease(unittest.TestCase):
                 ebi.BINARIES["geneva"]["sha256_map"]["aarch64"]
             mhash.return_value = h
             res, mock_download = self._install(
-                mock_release, "v2.0.4", "geneva-2.0.4-linux-aarch64.tar.gz")
+                mock_release, GENEVA_PIN_TAG, GENEVA_PIN_ASSET)
         self.assertTrue(res["ok"])
-        self.assertEqual(res["tag"], "v2.0.4")
+        self.assertEqual(res["tag"], GENEVA_PIN_TAG)
         self.assertEqual(mock_download.call_args[0][0],
                          "https://example.invalid/"
-                         "geneva-2.0.4-linux-aarch64.tar.gz")
+                         + GENEVA_PIN_ASSET)
         self.assertTrue(res["sha256_pinned"])
         self.assertTrue(res["sha256_verified"])
 
@@ -1253,9 +1265,9 @@ class TestDirectPathPrevBackup(unittest.TestCase):
         # идёт по SHA256SUMS релиза, то есть через замоканный
         # _verify_downloaded_file, — манифестный хэш не мешает.
         return {
-            "tag_name": "v2.0.5",
+            "tag_name": GENEVA_NEWER_TAG,
             "assets": [
-                {"name": "geneva-2.0.5-linux-aarch64.tar.gz",
+                {"name": GENEVA_NEWER_ASSET,
                  "browser_download_url": "https://example.invalid/x"},
                 {"name": "SHA256SUMS",
                  "browser_download_url": "https://example.invalid/s"},
@@ -1288,7 +1300,7 @@ class TestDirectPathPrevBackup(unittest.TestCase):
                             "verify_installed_binary",
                             return_value=verify), \
                  mock.patch("core.ext_binary_installer._get_version",
-                            return_value="2.0.1"), \
+                            return_value=GENEVA_INSTALLED_OLD), \
                  mock.patch("core.ext_binary_installer.detect_arch",
                             return_value="aarch64"), \
                  mock.patch("core.ext_binary_installer.tempfile."
@@ -1422,7 +1434,7 @@ class TestDirectPathRollbackResilience(TestDirectPathPrevBackup):
                             "verify_installed_binary",
                             return_value=verify), \
                  mock.patch("core.ext_binary_installer._get_version",
-                            return_value="2.0.1"), \
+                            return_value=GENEVA_INSTALLED_OLD), \
                  mock.patch("core.ext_binary_installer.detect_arch",
                             return_value="aarch64"), \
                  mock.patch("core.ext_binary_installer.os.replace",
@@ -1495,7 +1507,7 @@ class TestDirectPathRollbackResilience(TestDirectPathPrevBackup):
                             return_value={"ok": False,
                                           "error": "exit 1"}), \
                  mock.patch("core.ext_binary_installer._get_version",
-                            return_value="2.0.1"), \
+                            return_value=GENEVA_INSTALLED_OLD), \
                  mock.patch("core.ext_binary_installer.detect_arch",
                             return_value="aarch64"), \
                  mock.patch("core.ext_binary_installer.os.replace",
@@ -1576,7 +1588,7 @@ class TestInstallLock(TestDirectPathPrevBackup):
                             "verify_installed_binary",
                             return_value={"ok": True}), \
                  mock.patch("core.ext_binary_installer._get_version",
-                            return_value="2.0.1"), \
+                            return_value=GENEVA_INSTALLED_OLD), \
                  mock.patch("core.ext_binary_installer.detect_arch",
                             return_value="aarch64"), \
                  mock.patch("core.ext_binary_installer.tempfile."
@@ -1734,7 +1746,7 @@ class TestPrevCleanupOnInstallFailure(TestDirectPathPrevBackup):
             with mock.patch("core.ext_binary_installer.install_binary",
                             return_value=False):
                 res = self._install(
-                    dest, verify={"ok": True, "version": "2.0.4"})
+                    dest, verify={"ok": True, "version": ebi.GENEVA_VERSION})
 
             self.assertFalse(res["ok"])
             self.assertEqual(res["error"], "Не удалось установить бинарник")

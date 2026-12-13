@@ -810,7 +810,7 @@ def verify_installed_binary(path: str, probe_args=("version", "--version",
 # стоит ровно на ней, sha256 ниже сверяются дополнительно) и запасная
 # «последняя» для geneva_release_info, когда апстрим ни разу не ответил.
 # Ставится geneva всегда ПОСЛЕДНИЙ релиз апстрима (release_tag="").
-GENEVA_VERSION = "2.0.4"
+GENEVA_VERSION = "2.0.5"
 BINARIES = {
     # tg-ws-proxy ЗАКРЕПЛЁН на 0.9.3 — и это вынужденно.
     #
@@ -1077,7 +1077,7 @@ BINARIES = {
     # нашего релиза. Целостность — по SHA256SUMS самого релиза
     # (_verify_downloaded_file); pinned_tag/sha256_map — «проверенный пол»:
     # когда апстрим стоит ровно на нём, сверяемся ещё и с нашими хэшами
-    # (посчитаны для v2.0.4 и сверены с SHA256SUMS релиза и digest ассетов
+    # (посчитаны для v2.0.5 и сверены с SHA256SUMS релиза и digest ассетов
     # в GitHub API), когда новее — allow_unpinned пропускает с доверением
     # файлу сумм релиза. Имена ассетов версионные
     # (geneva-<версия>-linux-<арка>): arch_map — имена под pinned_tag (и
@@ -1101,11 +1101,11 @@ BINARIES = {
             for arch in ("aarch64", "armv7", "mips", "mipsel", "x86_64")
         },
         "sha256_map": {
-            "aarch64": "7471f4526e5ed9369e8a99ce7ba8f0c067676c72267f93bec55eaca67caf92c1",
-            "armv7": "6a003bc1bae1996c21e224320b95a9be625c6b3faa9781b661f40f2752f89e8f",
-            "mips": "96417b9743f4e0f8f581250f2a60c29a12ab4fc87d2afb02ec4b7804660e4675",
-            "mipsel": "db346efebc44b92c6396d710bf253a9b37c586ae0075d1bff99e4c077b270c5d",
-            "x86_64": "1773e77483ba2c003a88e0014fb258f3b1f2ec246f3b71783cd9722f6d7681f0",
+            "aarch64": "f2c34a6f1079ce9f9d4e31e96bc67daba7606d9d0764ed786417d19cd8659efa",
+            "armv7": "63131e8f437d69b86dd131d3b42a243468653fbea82e6d2dd2f026ba70ff4292",
+            "mips": "9316b01c833d995b5d9b8e97d0c597c342ce9de65f0fba55955e88a22476e0e4",
+            "mipsel": "9a927a3095b3eb746725927460ac5788b40d015cd2e5ee46af16da7e4515598e",
+            "x86_64": "a1ac85a27fbe5cc5b06c077fbca079a7bc57fafcae77c43e3f69617b1329146d",
         },
     },
 }

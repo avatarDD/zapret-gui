@@ -2471,7 +2471,7 @@ GUI сам по себе — это Python/JS-код; «тяжёлые» бин�
 | Что | Откуда | Где используется |
 |-----|--------|------------------|
 | **nfqws2** (zapret2) | [bol-van/zapret2](https://github.com/bol-van/zapret2) (Releases) | Страница Zapret2 |
-| **geneva** (geneva_c) | [avatarDD/geneva_c](https://github.com/avatarDD/geneva_c) (ставится **последний** релиз, sha256 из `SHA256SUMS` релиза; сверенный пол — v2.0.4) | Движок обхода → «Установить» |
+| **geneva** (geneva_c) | [avatarDD/geneva_c](https://github.com/avatarDD/geneva_c) (ставится **последний** релиз, sha256 из `SHA256SUMS` релиза; сверенный пол — v2.0.5) | Движок обхода → «Установить» |
 | **INI-каталоги стратегий** | никуда не ходят — лежат в самой сборке GUI (`catalogs/`, пополняются из `import/` при установке и обновлении) | Стратегии / Подбор |
 | **sing-box** | сборка в наших Releases (тег `singbox-bin-*`); upstream-код — [SagerNet/sing-box](https://github.com/SagerNet/sing-box) | sing-box → установка |
 | **mihomo** (Clash.Meta) | [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) (Releases) | mihomo → установка |
