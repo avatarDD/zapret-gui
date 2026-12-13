@@ -103,7 +103,12 @@ RETRY_PAUSE_IMPORTANT = 30 * MINUTE
 UNKNOWN_RECHECK = 1 * MINUTE      # сервис без пробы: второй срез
 FORGET = 30 * DAY
 ADDRESS_LIFE = 7 * DAY
-MAX_SERVICES = 300
+# Потолок книги (issue #503): цена записи ~1 КБ в auto.json (300 записей
+# ≈ 340 КБ, 1000 ≈ 1.1 МБ), запись дросселируется SAVE_EVERY (60 с) и
+# форсится на смене статусов и редких действиях пользователя; кэпы заданы
+# через MAX_SERVICES (×4) и масштабируются сами. Потолок групп движка —
+# отдельная величина (MAX_GROUPS, очереди 340..403), сюда не входит.
+MAX_SERVICES = 1000
 MAX_ADDRESSES = 64
 MAX_PORTS = 8
 MAX_TIMES = 200                   # отметок времени в одном списке
@@ -604,8 +609,12 @@ class Book:
     def find(self, key: str):
         return self._services.get(key)
 
-    def snapshot(self) -> list:
-        items = [s.clone() for s in self._services.values()]
+    def snapshot(self, keep=None) -> list:
+        """Клоны под тем же замком; ``keep(s)`` проверяется на живых
+        сервисах, клоны — только выживших (issue #503: книга дорастает
+        до MAX_SERVICES=1000, а status() опрашается каждые 3 с)."""
+        items = [s.clone() for s in self._services.values()
+                 if keep is None or keep(s)]
         items.sort(key=lambda s: (_ORDER.get(s.status, 9), s.name))
         return items
 

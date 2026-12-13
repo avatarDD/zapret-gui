@@ -1933,10 +1933,9 @@ class GenevaAutoManager:
         with self._lock:
             st = self.settings()
             items = []
-            for s in self.book.snapshot():
-                if not all_services and s.status in (ga.WATCHING,
-                                                     ga.NOT_BLOCKED):
-                    continue
+            for s in self.book.snapshot(
+                    lambda s: all_services or
+                    s.status not in (ga.WATCHING, ga.NOT_BLOCKED)):
                 d = s.to_dict()
                 d.pop("replay", None)
                 d.pop("fails", None)
