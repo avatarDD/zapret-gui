@@ -79,6 +79,27 @@ class TestManifestShape(unittest.TestCase):
             if entry.get("pinned") and not entry.get("verified_at"):
                 self.fail("%s: есть pinned, но нет verified_at" % entry["id"])
 
+    def test_binary_pins_match_installer_constants(self):
+        """pinned в манифесте == пин установщика (core/ext_binary_installer).
+
+        GENEVA_VERSION — рабочий пин, по нему качаются архивы и sha256;
+        манифест — лишь зеркало. Offline-чекер требует только дословного
+        упоминания pinned в mentions-файлах, поэтому разъезд манифеста с
+        инсталлером без этого теста не заметен.
+        """
+        sys.path.insert(0, REPO_ROOT)
+        from core import ext_binary_installer as ebi  # noqa: E402
+        expected = {"geneva_c": "v" + ebi.GENEVA_VERSION}
+        for entry in self.manifest["upstreams"]:
+            want = expected.get(entry["id"])
+            if want is None:
+                continue
+            self.assertEqual(
+                entry.get("pinned"), want,
+                "%s: pinned=%r разъехался с инсталлером (%s) — "
+                "обновляйте вместе" % (entry["id"], entry.get("pinned"),
+                                      want))
+
 
 class TestOfflineChecksPass(unittest.TestCase):
     """Offline-часть чекера проходит на текущем дереве."""
