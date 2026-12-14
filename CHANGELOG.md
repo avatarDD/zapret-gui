@@ -78,12 +78,15 @@
   `%zu`); CI `checkout@v4`→`@v7`. Живой прогон x86_64: proto=1, все фичи
   (ext_xact/ext_xgen/ext_profile/ext_profile_runtime/external_workers)
   на месте — код zapret-gui менять не потребовалось.
-- **sing-box v1.14.7 → v1.14.8.** Релиз — только рантайм-фиксы
+- **sing-box v1.14.7 → v1.14.9.** 1.14.8 — только рантайм-фиксы
   (Taildrop, unshare-ns на arm64, TLS-фрагментация после
   HelloRetryRequest, OpenConnect Fortinet, QUIC, watcher'ы, батчинг
-  UDP/TProxy) и клиенты/CI: схема (`option/`, `rule_action`) и
-  `deprecated.md`/`migration.md` не тронуты — генераторы не затронуты.
-  Скил и upstream.json сверены по compare v1.14.7…v1.14.8 (12 коммитов).
+  UDP/TProxy) и клиенты/CI; 1.14.9 — iOS/tvOS-сборки в App Store
+  отвергают `tun.loopback_address` + точечные фиксы (QUIC/TLS sniff,
+  reality/std TLS server, route, grpclite/http клиент). Обе — схема
+  (`option/`, `rule_action`) и `deprecated.md`/`migration.md` не тронуты,
+  генераторы не затронуты. Скил и upstream.json сверены по compare
+  v1.14.7…v1.14.9 (12+9 коммитов).
 
 ## v0.27.01 — агент: понятная ошибка вместо AttributeError на «мусорных» ответах сервера модели
 
